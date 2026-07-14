@@ -1,4 +1,5 @@
 pub mod codex_catalog;
+pub mod rollout_contract;
 
 use async_trait::async_trait;
 use thiserror::Error;

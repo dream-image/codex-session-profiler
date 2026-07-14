@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -10,10 +10,112 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use async_trait::async_trait;
+use backend::domain::normalized_event::{
+    EventKind, NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, NormalizedEventV1, SourceKind,
+    SourceSessionId,
+};
+use backend::source::rollout_contract::{
+    CommitReceipt, RolloutBatch, RolloutCommitSink, RolloutContractError, RolloutCursor,
+    RolloutEventSource,
+};
 use serde_json::json;
 use tempfile::{Builder, TempDir};
 
 pub const EXPECTED_MISSING_PHASE1_ROUTE: &str = "EXPECTED_MISSING_PHASE1_ROUTE";
+
+pub fn rollout_event(source_revision: u64) -> NormalizedEvent {
+    NormalizedEvent::V1(NormalizedEventV1 {
+        schema_version: NORMALIZED_EVENT_SCHEMA_V1,
+        source_kind: SourceKind::CodexDesktop,
+        event_kind: EventKind::SessionObserved,
+        source_session_id: SourceSessionId::parse(SOURCE_SESSION_ID).unwrap(),
+        source_revision,
+        occurred_at_ms: 1_720_958_400_000 + source_revision as i64,
+        observed_at_ms: 1_720_958_400_100 + source_revision as i64,
+        archived: false,
+        safe_title: None,
+    })
+}
+
+pub struct RolloutTestFixture {
+    batches: VecDeque<RolloutBatch>,
+}
+
+impl RolloutTestFixture {
+    pub fn complete_line(revision: u64) -> Self {
+        let mut batches = VecDeque::new();
+        batches.push_back(RolloutBatch::new(
+            vec![rollout_event(revision)],
+            RolloutCursor::new(128, revision),
+        ));
+        Self { batches }
+    }
+
+    pub fn restart_duplicate(revision: u64) -> Self {
+        let event = rollout_event(revision);
+        let batch = RolloutBatch::new(vec![event.clone()], RolloutCursor::new(128, revision));
+        let duplicate = RolloutBatch::new(vec![event], RolloutCursor::new(128, revision));
+        Self {
+            batches: VecDeque::from([batch, duplicate]),
+        }
+    }
+
+    pub fn into_tailer(self) -> FakeRolloutTailer {
+        FakeRolloutTailer {
+            batches: self.batches,
+        }
+    }
+}
+
+pub struct FakeRolloutTailer {
+    batches: VecDeque<RolloutBatch>,
+}
+
+#[async_trait]
+impl RolloutEventSource for FakeRolloutTailer {
+    async fn next_batch(&mut self) -> Result<Option<RolloutBatch>, RolloutContractError> {
+        Ok(self.batches.pop_front())
+    }
+}
+
+#[derive(Default)]
+pub struct FakeRolloutCommitSink {
+    committed: BTreeSet<(String, u64)>,
+    receipts: Vec<CommitReceipt>,
+}
+
+impl FakeRolloutCommitSink {
+    pub fn receipts(&self) -> &[CommitReceipt] {
+        &self.receipts
+    }
+}
+
+#[async_trait]
+impl RolloutCommitSink for FakeRolloutCommitSink {
+    async fn commit_batch(
+        &mut self,
+        batch: RolloutBatch,
+    ) -> Result<CommitReceipt, RolloutContractError> {
+        let mut fact_count = 0;
+        for event in batch.events {
+            let NormalizedEvent::V1(event) = event;
+            if self
+                .committed
+                .insert((event.source_session_id.short_id(), event.source_revision))
+            {
+                fact_count += 1;
+            }
+        }
+        let receipt = CommitReceipt {
+            committed: fact_count > 0,
+            fact_count,
+            committed_revision: (fact_count > 0).then_some(1),
+        };
+        self.receipts.push(receipt);
+        Ok(receipt)
+    }
+}
 
 const SOURCE_SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";
 const EXPLICIT_TITLE: &str = "Synthetic explicit profiler title";
