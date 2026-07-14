@@ -1,6 +1,7 @@
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tokio::task::JoinHandle;
@@ -77,7 +78,10 @@ impl Drop for AppRuntime {
 }
 
 pub async fn start_app(config: AppConfig) -> Result<AppRuntime> {
-    let adapter = Box::new(CodexCatalogAdapter::new(config.codex_home.clone()));
+    let adapter = Box::new(
+        CodexCatalogAdapter::new(config.codex_home.clone())
+            .with_database_path(database_path(&config.data_dir)),
+    );
     start_app_with(config, adapter, Arc::new(SystemBrowserOpener)).await
 }
 
@@ -151,6 +155,14 @@ async fn start_app_with(
     let startup_handle = scan_handle.clone();
     let scan_task = tokio::spawn(async move {
         let _ = startup_handle.request(ScanReason::Startup).await;
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if startup_handle.request(ScanReason::Rescan).await.is_err() {
+                break;
+            }
+        }
     });
 
     Ok(AppRuntime {

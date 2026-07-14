@@ -1,11 +1,15 @@
 mod support;
 
 use backend::domain::normalized_event::NormalizedEvent;
-use backend::source::rollout_contract::run_rollout_cycle;
+use backend::source::rollout_contract::{StoreHandleRolloutWriter, run_rollout_cycle};
+use backend::source::rollout_tail::JsonlRolloutTailer;
 use backend::store::StoreError;
 use backend::store::writer::{WriterFault, WriterOptions, spawn_single_writer_with_options};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::Write;
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -43,6 +47,65 @@ async fn rollout_restart_dedup() {
             .sum::<u64>(),
         1
     );
+}
+
+#[tokio::test]
+async fn rollout_real_tail_writer_connection() {
+    let root = TempDir::new().unwrap();
+    let database_path = root.path().join("catalog.sqlite3");
+    let source_path = root
+        .path()
+        .join("rollout-2026-07-14T00-00-00-11111111-2222-4333-8444-555555555555.jsonl");
+    let line = br#"{"timestamp":"2026-07-14T00:00:00.000Z","type":"session_meta","payload":{"id":"11111111-2222-4333-8444-555555555555","timestamp":"2026-07-14T00:00:00.000Z"}}
+"#;
+    std::fs::write(&source_path, line).unwrap();
+    let (_writer, store) =
+        spawn_single_writer_with_options(&database_path, WriterOptions::default())
+            .await
+            .unwrap();
+    let generation = store
+        .begin_scan(backend::source::ScanReason::Startup)
+        .await
+        .unwrap();
+    let mut tailer = JsonlRolloutTailer::new(&source_path, false, HashMap::new(), &database_path);
+    let mut sink = StoreHandleRolloutWriter::new(store, generation);
+    let receipt = run_rollout_cycle(&mut tailer, &mut sink)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(receipt.committed);
+    assert_eq!(receipt.fact_count, 1);
+
+    let mut source = OpenOptions::new().append(true).open(&source_path).unwrap();
+    source
+        .write_all(
+            br#"{"type":"event_msg","payload":{"type":"user_message","message":"PROMPT_CANARY"}}"#,
+        )
+        .unwrap();
+    source.flush().unwrap();
+    assert!(
+        run_rollout_cycle(&mut tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let mut connection = connect(&database_path).await;
+    let cursor: (i64, i64) = sqlx::query_as(
+        "SELECT byte_offset, logical_line_ordinal FROM rollout_cursors WHERE source_session_id = ?",
+    )
+    .bind(SOURCE_SESSION_ID)
+    .fetch_one(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(cursor.0 as usize, line.len());
+    assert_eq!(cursor.1, 1);
+    assert_eq!(count(&mut connection, "normalized_events").await, 1);
+    let payload: String = sqlx::query_scalar("SELECT safe_payload FROM normalized_events")
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+    assert!(!payload.contains("PROMPT_CANARY"));
 }
 
 #[tokio::test]
@@ -151,7 +214,7 @@ async fn rollout_writer_atomicity() {
 
     assert_eq!(
         store
-            .ingest_rollout(generation, event.clone(), cursor)
+            .ingest_rollout(generation, event.clone(), cursor.clone())
             .await,
         Err(StoreError::Database)
     );

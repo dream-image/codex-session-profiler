@@ -298,7 +298,12 @@ async fn ingest(
     .map_err(store_database_error)?
     .rows_affected();
     if inserted == 0 {
-        transaction.rollback().await.map_err(store_database_error)?;
+        if let Some(cursor) = cursor.as_ref() {
+            persist_rollout_cursor(&mut transaction, event_v1.source_session_id, cursor).await?;
+            transaction.commit().await.map_err(store_database_error)?;
+        } else {
+            transaction.rollback().await.map_err(store_database_error)?;
+        }
         return Ok(CommitAck {
             revision: state.revision,
         });
@@ -310,23 +315,7 @@ async fn ingest(
     }
 
     if let Some(cursor) = cursor {
-        let file_size = to_storage_u64(cursor.byte_offset)?;
-        let logical_line_ordinal = to_storage_u64(cursor.logical_line_ordinal)?;
-        sqlx::query(
-            "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = excluded.archived, updated_at_ms = excluded.updated_at_ms",
-        )
-        .bind(event_v1.source_session_id)
-        .bind("rollout")
-        .bind("unknown")
-        .bind(file_size)
-        .bind(logical_line_ordinal)
-        .bind(file_size)
-        .bind(0_i64)
-        .bind(event_v1.archived)
-        .bind(event_v1.observed_at_ms)
-        .execute(&mut *transaction)
-        .await
-        .map_err(store_database_error)?;
+        persist_rollout_cursor(&mut transaction, event_v1.source_session_id, &cursor).await?;
     }
 
     let revision = state
@@ -343,6 +332,29 @@ async fn ingest(
         .map_err(store_database_error)?;
     transaction.commit().await.map_err(store_database_error)?;
     Ok(CommitAck { revision })
+}
+
+async fn persist_rollout_cursor(
+    connection: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    source_session_id: crate::domain::normalized_event::SourceSessionId,
+    cursor: &RolloutCursor,
+) -> StoreReply<()> {
+    sqlx::query(
+        "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = excluded.archived, updated_at_ms = excluded.updated_at_ms",
+    )
+    .bind(source_session_id)
+    .bind(&cursor.source_file_key)
+    .bind(&cursor.physical_identity)
+    .bind(to_storage_u64(cursor.byte_offset)?)
+    .bind(to_storage_u64(cursor.logical_line_ordinal)?)
+    .bind(to_storage_u64(cursor.file_size)?)
+    .bind(to_storage_u64(cursor.file_mtime_ms)?)
+    .bind(cursor.archived)
+    .bind(cursor.file_mtime_ms as i64)
+    .execute(&mut **connection)
+    .await
+    .map_err(store_database_error)?;
+    Ok(())
 }
 
 fn valid_event_labels(event: &crate::domain::normalized_event::NormalizedEventV1) -> bool {

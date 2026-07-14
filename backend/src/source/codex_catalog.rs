@@ -16,19 +16,29 @@ use crate::domain::normalized_event::{
 };
 use crate::domain::session::ScanProgress;
 use crate::privacy::SafeTitle;
+use crate::source::rollout_contract::{StoreHandleRolloutWriter, run_rollout_cycle};
+use crate::source::rollout_tail::JsonlRolloutTailer;
 use crate::source::{SafeEventSink, ScanReason, SourceAdapter, SourceAdapterError};
+use crate::store::StoreHandle;
 
 const MAX_JSONL_LINE_BYTES: usize = 1024 * 1024;
 
 pub struct CodexCatalogAdapter {
     codex_home: PathBuf,
+    database_path: Option<PathBuf>,
 }
 
 impl CodexCatalogAdapter {
     pub fn new(codex_home: impl Into<PathBuf>) -> Self {
         Self {
             codex_home: codex_home.into(),
+            database_path: None,
         }
+    }
+
+    pub fn with_database_path(mut self, database_path: impl Into<PathBuf>) -> Self {
+        self.database_path = Some(database_path.into());
+        self
     }
 }
 
@@ -81,6 +91,51 @@ impl SourceAdapter for CodexCatalogAdapter {
             examined,
             discovered,
         })
+    }
+
+    async fn scan_rollout(
+        &mut self,
+        _reason: ScanReason,
+        generation: crate::domain::session::ScanGeneration,
+        store: StoreHandle,
+    ) -> Option<Result<ScanProgress, SourceAdapterError>> {
+        let database_path = self.database_path.clone()?;
+        let codex_home = self.codex_home.clone();
+        Some(
+            async move {
+                let plan = tokio::task::spawn_blocking(move || build_discovery_plan(&codex_home))
+                    .await
+                    .map_err(|_| SourceAdapterError::Io)??;
+                let active = plan
+                    .candidates
+                    .iter()
+                    .filter(|candidate| !candidate.archived)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let examined = u64::try_from(active.len()).unwrap_or(u64::MAX);
+                let mut discovered = 0_u64;
+                for candidate in active {
+                    let mut tailer = JsonlRolloutTailer::new(
+                        candidate.path,
+                        false,
+                        plan.titles.clone(),
+                        database_path.clone(),
+                    );
+                    let mut writer = StoreHandleRolloutWriter::new(store.clone(), generation);
+                    while let Some(receipt) = run_rollout_cycle(&mut tailer, &mut writer)
+                        .await
+                        .map_err(|_| SourceAdapterError::Io)?
+                    {
+                        discovered = discovered.saturating_add(receipt.fact_count);
+                    }
+                }
+                Ok(ScanProgress {
+                    examined,
+                    discovered,
+                })
+            }
+            .await,
+        )
     }
 }
 
@@ -357,6 +412,43 @@ fn read_rollout_lines<R: BufRead>(
             tool_kind: None,
         })));
     }
+}
+
+pub(crate) fn parse_session_meta_line(
+    line: &[u8],
+    titles: &HashMap<SourceSessionId, SafeTitle>,
+    archived: bool,
+    logical_line_ordinal: u64,
+) -> Option<NormalizedEvent> {
+    let envelope_kind = serde_json::from_slice::<RawEnvelopeKind>(line).ok()?;
+    if envelope_kind.kind != RawEventKind::SessionMeta {
+        return None;
+    }
+    let envelope = serde_json::from_slice::<RawSessionMetaEnvelope>(line).ok()?;
+    let source_session_id = SourceSessionId::parse(&envelope.payload.id)?;
+    let occurred_at_ms = envelope
+        .payload
+        .timestamp
+        .as_deref()
+        .or(envelope.timestamp.as_deref())
+        .and_then(parse_timestamp)?;
+    Some(NormalizedEvent::V1(NormalizedEventV1 {
+        schema_version: NORMALIZED_EVENT_SCHEMA_V1,
+        source_kind: SourceKind::CodexDesktop,
+        event_kind: EventKind::SessionObserved,
+        source_session_id,
+        source_revision: format!("l1:{}", logical_line_ordinal.max(1)),
+        occurred_at_ms,
+        observed_at_ms: Utc::now().timestamp_millis(),
+        archived,
+        safe_title: titles.get(&source_session_id).cloned(),
+        lifecycle_id: None,
+        turn_id: None,
+        item_id: None,
+        item_kind: None,
+        status: None,
+        tool_kind: None,
+    }))
 }
 
 enum BoundedLine {

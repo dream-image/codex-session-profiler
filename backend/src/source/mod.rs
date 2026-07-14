@@ -1,5 +1,7 @@
 pub mod codex_catalog;
+pub mod file_cursor;
 pub mod rollout_contract;
+pub mod rollout_tail;
 
 use async_trait::async_trait;
 use thiserror::Error;
@@ -53,6 +55,15 @@ pub trait SourceAdapter: Send {
         reason: ScanReason,
         sink: &SafeEventSink,
     ) -> Result<ScanProgress, SourceAdapterError>;
+
+    async fn scan_rollout(
+        &mut self,
+        _reason: ScanReason,
+        _generation: ScanGeneration,
+        _store: StoreHandle,
+    ) -> Option<Result<ScanProgress, SourceAdapterError>> {
+        None
+    }
 }
 
 struct ScanRequest {
@@ -263,6 +274,29 @@ async fn run_managed_generation(
         )
         .await
         .map_err(|_| SourceAdapterError::Io)?;
+
+    if let Some(result) = adapter
+        .scan_rollout(reason, generation, store.clone())
+        .await
+    {
+        let progress = result?;
+        let terminal = if progress.discovered == 0 {
+            ScanState::NoSessions {
+                generation,
+                progress,
+            }
+        } else {
+            ScanState::Complete {
+                generation,
+                progress,
+            }
+        };
+        store
+            .complete_scan(generation, terminal)
+            .await
+            .map_err(|_| SourceAdapterError::Io)?;
+        return Ok(progress);
+    }
 
     let (sender, mut receiver) = mpsc::channel(32);
     let sink = SafeEventSink::new(sender);
