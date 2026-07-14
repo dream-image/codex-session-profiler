@@ -30,9 +30,9 @@ created: 2026-07-14
 
 | Task ID | Plan | Wave | Requirement | Test Type | Automated Command | Status |
 |---------|------|------|-------------|-----------|-------------------|--------|
-| 02-01-01 | 01 | 0 | SRC-02, HIST-02 | TDD RED/integration | `set +e; tail_out=$(cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact 2>&amp;1); tail_status=$?; restart_out=$(cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup --exact 2>&amp;1); restart_status=$?; test "$tail_status" -ne 0 &amp;&amp; test "$restart_status" -ne 0; printf '%s\n%s' "$tail_out" "$restart_out" | rg -q 'test rollout_(tail_complete_line|restart_dedup) \.\.\. FAILED'; printf '%s\n%s' "$tail_out" "$restart_out" | rg -q 'assertion .* failed'` | ⬜ red contract pending |
-| 02-02-01 | 02 | 1 | SRC-02, HIST-02 | compile/schema | `cargo fmt --manifest-path backend/Cargo.toml --all -- --check && cargo check --manifest-path backend/Cargo.toml --all-targets` | ⬜ pending |
-| 02-03-01 | 03 | 2 | SRC-02, HIST-02 | integration | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact` | ⬜ pending |
+| 02-01-01 | 01 | 0 | SRC-02, HIST-02 | TDD RED/integration | `set +e; for test_name in rollout_tail_complete_line rollout_restart_dedup; do output=$(cargo test --manifest-path backend/Cargo.toml "$test_name" --exact 2>&amp;1); status=$?; test "$status" -ne 0; printf '%s\n' "$output" | rg -q "test $test_name \.\.\. FAILED"; printf '%s\n' "$output" | rg -q 'assertion failed'; ! printf '%s\n' "$output" | rg -q 'could not compile|error\[E[0-9]+\]|PROMPT_CANARY|TOOL_OUTPUT_CANARY|rollout-path|physical-file|cursor-value|raw-payload'; done` | ⬜ red contract pending |
+| 02-02-01 | 02 | 1 | SRC-02, HIST-02 | migration/writer focused integration | `cargo fmt --manifest-path backend/Cargo.toml --all -- --check && cargo test --manifest-path backend/Cargo.toml rollout_schema_constraints --exact && cargo test --manifest-path backend/Cargo.toml rollout_writer_atomicity --exact && cargo check --manifest-path backend/Cargo.toml --all-targets` | ⬜ pending |
+| 02-03-01 | 03 | 2 | SRC-02, HIST-02 | real seam integration/privacy | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact && cargo test --manifest-path backend/Cargo.toml rollout_real_tail_writer_connection --exact && cargo test --manifest-path backend/Cargo.toml rollout_warning_privacy --exact` | ⬜ pending |
 | 02-04-01 | 04 | 3 | SRC-02, HIST-02 | compile/static | `cargo check --manifest-path backend/Cargo.toml --all-targets && cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` | ⬜ pending |
 | 02-05-01 | 05 | 4 | HIST-02 | recovery integration | `cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup --exact` | ⬜ pending |
 | 02-06-01 | 06 | 5 | SRC-02, ANLY-06, HIST-02 | recovery/privacy integration | `cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup --exact && cargo test --manifest-path backend/Cargo.toml rollout_warning_privacy --exact` | ⬜ pending |
@@ -40,15 +40,17 @@ created: 2026-07-14
 | 02-07-02 | 07 | 6 | SRC-04, ANLY-06 | projection integration | `cargo test --manifest-path backend/Cargo.toml source_health_snapshot --exact` | ⬜ pending |
 | 02-07-03 | 07 | 6 | SRC-04, ANLY-06 | API/privacy integration | `cargo test --manifest-path backend/Cargo.toml source_health_snapshot --exact && cargo test --manifest-path backend/Cargo.toml rollout_warning_privacy --exact` | ⬜ pending |
 | 02-08-01 | 08 | 7 | LIVE-01, SRC-04 | frontend lint/build | `npm --prefix frontend run lint && npm --prefix frontend run build` | ⬜ pending |
-| 02-09-01 | 09 | 8 | LIVE-01, SRC-04, ANLY-06 | frontend lint/build | `npm --prefix frontend run lint && npm --prefix frontend run build` | ⬜ pending |
-| 02-10-01 | 10 | 9 | LIVE-01, SRC-04, ANLY-06 | frontend smoke | `npm --prefix frontend run lint && npm --prefix frontend run build && scripts/smoke-e2e all` | ⬜ pending |
+| 02-09-01 | 09 | 8 | LIVE-01, SRC-04, ANLY-06 | frontend lint/build/local copy | `npm --prefix frontend run lint && npm --prefix frontend run build && rg -F '本地运行' frontend/src/App.tsx && rg -F '数据保留在本机' frontend/src/App.tsx && rg -F '默认不存储提示词与工具输出正文。' frontend/src/App.tsx && rg -F 'CODEX_HOME' frontend/src/components/CatalogStatus.tsx` | ⬜ pending |
+| 02-10-01 | 10 | 9 | LIVE-01, SRC-04, ANLY-06 | real browser/loopback smoke | `npm --prefix frontend run lint && npm --prefix frontend run build && node scripts/browser-smoke.mjs && scripts/smoke-e2e all` | ⬜ pending |
 
 ## Wave 0 Requirements
 
-- [ ] Plan 02-01 creates redacted active JSONL, partial-line, restart, and privacy-canary fixtures plus the isolated harness; both named RED tests must compile and fail by assertion.
+- [ ] Plan 02-01 creates the shared `RolloutEventSource`/`RolloutCommitSink` production seam plus redacted active JSONL, partial-line, restart, and privacy-canary fixtures; both named RED tests must compile and fail by assertion.
+- [ ] Plan 02-03 replaces the fake ports with `JsonlRolloutTailer` and `StoreHandleRolloutWriter`; Plan 02-05 connects archive replay to the same writer seam before the named tests turn green.
 - [ ] Plan 02-06 extends the same harness with malformed/unknown/schema-drift, lifecycle status, truncate/replacement/rename, zstd, and active-to-archive overlap fixtures.
 - [ ] Plan 02-07 creates the source-health contract fixture for lag `unknown`, warning counts, partial, and offline.
-- [ ] Plan 02-10 provides the frontend browser/API smoke path for stable `recordId` selection and last-snapshot retention.
+- [ ] Plan 02-10 provides a real DOM/browser event path for stable `recordId` selection and last-snapshot retention; SSR rendering, lint, and build are not accepted as event evidence.
+- [ ] Plans 02-03, 02-04, 02-09, and 02-10 preserve exact local-only/privacy copy and verify loopback binding plus sensitive-response exclusion while allowing the existing resolved `CODEX_HOME` display.
 - [ ] Plans 02-07–02-10 assert the fixed delay warning identifiers `clock_anomaly`, `source_unreadable`, and `source_missing` and their exact `采集延迟：unknown（...）` copy; this remains pending execution evidence.
 
 ## Manual-Only Verifications
