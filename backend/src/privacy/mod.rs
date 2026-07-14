@@ -4,8 +4,31 @@ use std::fmt;
 pub struct SafeTitle(String);
 
 impl SafeTitle {
-    pub fn from_session_index_thread_name(_thread_name: &str) -> Option<Self> {
-        unimplemented!()
+    pub fn from_session_index_thread_name(thread_name: &str) -> Option<Self> {
+        let scrubbed = thread_name
+            .chars()
+            .map(|character| {
+                if character.is_control() {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .collect::<String>();
+        let normalized = scrubbed.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        if normalized.is_empty() {
+            return None;
+        }
+
+        let mut characters = normalized.chars();
+        let mut title = characters.by_ref().take(120).collect::<String>();
+        if characters.next().is_some() {
+            title.pop();
+            title.push('…');
+        }
+
+        Some(Self(title))
     }
 
     pub fn as_str(&self) -> &str {
@@ -59,5 +82,7 @@ mod tests {
 
         assert_eq!(debug, "SourceSessionId([REDACTED])");
         assert!(!debug.contains("01234567-89ab-cdef-0123-456789abcdef"));
+
+        let _query = sqlx::query("SELECT ?").bind(source_session_id);
     }
 }
