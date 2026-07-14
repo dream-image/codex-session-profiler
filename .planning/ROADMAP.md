@@ -159,8 +159,15 @@ Plans:
   2. 用户可以辨认 OTLP 是否生效及其批次延迟，配置冲突或不兼容时会安全降级而不是覆盖现有数据。
   3. rollout 与 OTLP 只有在 session、turn 或 call 身份明确匹配时才合并；无法确定的事件保持 unmatched，不会改变任何其他 session 的结果。
 
-**Plans**: TBD
+**Plans**: 0/4 plans executed
 **UI hint**: yes
+
+Plans:
+
+- [ ] 03-01-PLAN.md — OTLP loopback receiver、配置与边界
+- [ ] 03-02-PLAN.md — OTLP 脱敏解码、精确 evidence 与存储
+- [ ] 03-03-PLAN.md — exact-first identity correlation 与健康 API
+- [ ] 03-04-PLAN.md — OTLP 启用 UI、证据状态与浏览器 smoke
 
 ### Phase 4: 可信五阶段分析
 
