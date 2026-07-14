@@ -5,16 +5,16 @@ milestone_name: milestone
 current_phase: 01
 current_phase_name: session
 status: executing
-stopped_at: Completed 01-06-PLAN.md
-last_updated: "2026-07-14T13:34:44.115Z"
+stopped_at: Completed 01-08-PLAN.md
+last_updated: "2026-07-14T13:50:41.388Z"
 last_activity: 2026-07-14
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 13
-  completed_plans: 6
-  percent: 46
+  completed_plans: 8
+  percent: 62
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 ## Current Position
 
 Phase: 01 (session) — EXECUTING
-Plan: 7 of 13
+Plan: 9 of 13
 Status: Ready to execute
 Last activity: 2026-07-14 — Phase 01 execution started
 
-Progress: [█████░░░░░] 46%
+Progress: [██████░░░░] 62%
 
 ## Performance Metrics
 
@@ -61,6 +61,8 @@ Progress: [█████░░░░░] 46%
 | Phase 01 P04 | 10 min | 2 tasks | 7 files |
 | Phase 01 P05 | 22 min | 2 tasks | 7 files |
 | Phase 01 P06 | 19 min | 2 tasks | 11 files |
+| Phase 01 P07 | 14 min | 3 tasks | 8 files |
+| Phase 01 P08 | 14 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -86,6 +88,8 @@ Recent decisions affecting current work:
 - [Phase 01]: Use one read-only SQLite transaction for the entire path-free catalog snapshot. — Every consumer observes app state, sessions, ignored rows, and revision from one committed database snapshot.
 - [Phase 01]: Expose one atomic catalog envelope through independent allowlist DTOs. — Internal source identity and content remain outside the public API shape.
 - [Phase 01]: Serve the committed non-terminal snapshot before running the startup scan. — The UI and API remain responsive while discovery runs in the background.
+- [Phase 01]: Keep frontend catalog access DTO-only and retain the mutation token in memory. — Browser state never needs raw source identity or persisted mutation credentials.
+- [Phase 01]: Serialize scans in one managed generation owner and resolve waiters after terminal commit. — Requests arriving during an active generation cannot reuse an incomplete or stale enumeration.
 
 ### Pending Todos
 
@@ -107,6 +111,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-14T13:34:44.109Z
-Stopped at: Completed 01-06-PLAN.md
+Last session: 2026-07-14T13:50:41.381Z
+Stopped at: Completed 01-08-PLAN.md
 Resume file: None
