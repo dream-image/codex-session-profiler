@@ -7,7 +7,7 @@
 
 ### Data Sources
 
-- [ ] **SRC-01**: 用户打开面板后可以自动发现本机 Codex Desktop 的活动与历史 session
+- [x] **SRC-01**: 用户打开面板后可以自动发现本机 Codex Desktop 的活动与历史 session
 - [ ] **SRC-02**: 用户可以近实时看到 rollout 新事件，无需手动刷新或重新导入 session
 - [ ] **SRC-03**: 用户可以选择启用本地 OTLP 接收，以获得 API 请求和工具调用的精确耗时
 - [ ] **SRC-04**: 用户可以看到每个数据源的启用状态、采集延迟、断流和兼容性状态
@@ -34,12 +34,12 @@
 
 - [ ] **HIST-01**: 用户可以浏览本地历史 session，并重新打开完整的时间线与汇总
 - [ ] **HIST-02**: 应用重启后可以恢复采集进度，历史与实时事件不会重复
-- [ ] **HIST-03**: 用户可以删除单个 session 的分析记录或清空全部分析记录
+- [x] **HIST-03**: 用户可以删除单个 session 的分析记录或清空全部分析记录
 
 ### Privacy
 
-- [ ] **PRIV-01**: 用户的提示词、reasoning、代码、diff、命令参数和工具输出正文不会进入队列、日志、数据库或浏览器响应
-- [ ] **PRIV-02**: 后端和 OTLP 接收器仅监听本机回环地址，远程设备无法访问面板或提交遥测
+- [x] **PRIV-01**: 用户的提示词、reasoning、代码、diff、命令参数和工具输出正文不会进入队列、日志、数据库或浏览器响应
+- [x] **PRIV-02**: 后端和 OTLP 接收器仅监听本机回环地址，远程设备无法访问面板或提交遥测
 
 ## v2 Requirements
 
@@ -70,7 +70,7 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SRC-01 | Phase 1 | Pending |
+| SRC-01 | Phase 1 | Complete |
 | SRC-02 | Phase 2 | Pending |
 | SRC-03 | Phase 3 | Pending |
 | SRC-04 | Phase 2 | Pending |
@@ -88,11 +88,12 @@
 | LIVE-05 | Phase 4 | Pending |
 | HIST-01 | Phase 5 | Pending |
 | HIST-02 | Phase 2 | Pending |
-| HIST-03 | Phase 1 | Pending |
-| PRIV-01 | Phase 1 | Pending |
-| PRIV-02 | Phase 1 | Pending |
+| HIST-03 | Phase 1 | Complete |
+| PRIV-01 | Phase 1 | Complete |
+| PRIV-02 | Phase 1 | Complete |
 
 **Coverage:**
+
 - v1 requirements: 21 total
 - Mapped to phases: 21
 - Unmapped: 0

@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 1
-current_phase_name: 安全 Session 目录
-status: planned
-stopped_at: Phase 1 planned — 13 plans ready
-last_updated: "2026-07-14T08:42:36.000Z"
+current_phase: 01
+current_phase_name: session
+status: executing
+stopped_at: Completed 01-01-PLAN.md
+last_updated: "2026-07-14T11:50:26.485Z"
 last_activity: 2026-07-14
-last_activity_desc: Phase 1 planning complete — 13 plans ready
+last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 13
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-07-14)
 
 **Core value:** 用户可以准确看出一个 Codex session 的时间花在了哪些阶段。
-**Current focus:** Phase 1 — 安全 Session 目录
+**Current focus:** Phase 01 — session
 
 ## Current Position
 
-Phase: 1 of 5 (安全 Session 目录)
-Plan: 0 of 13 in current phase
+Phase: 01 (session) — EXECUTING
+Plan: 2 of 13
 Status: Ready to execute
-Last activity: 2026-07-14 — Phase 1 planning complete
+Last activity: 2026-07-14 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -55,6 +55,7 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: -
 
 *Updated after each plan completion*
+| Phase 01 P01 | 4 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -67,6 +68,8 @@ Recent decisions affecting current work:
 - [Phase 1]: 首个可运行切片固定 allowlist、NormalizedEvent、adapter、single-writer store、projection 与 API 边界。
 - [All phases]: 每阶段交付端到端用户能力，后续只新增 adapter、projection 和 UI 能力，不绕过稳定边界。
 - [All phases]: 原始敏感正文在进入队列、日志和持久化之前即被丢弃。
+- [Phase 01]: Use the installed Rust 1.96.0 toolchain without installing another toolchain. — The installed toolchain satisfies the project Rust 1.96+ baseline.
+- [Phase 01]: Keep notify, opentelemetry-proto, and prost out of the resolved Phase 1 graph, and futures-util out of root direct dependencies. — Realtime and OTLP capabilities are deferred to later phases.
 
 ### Pending Todos
 
@@ -88,6 +91,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-14T07:07:18.505Z
-Stopped at: Phase 1 planned — 13 plans ready
-Resume file: .planning/phases/01-session/01-CONTEXT.md
+Last session: 2026-07-14T11:50:26.473Z
+Stopped at: Completed 01-01-PLAN.md
+Resume file: None
