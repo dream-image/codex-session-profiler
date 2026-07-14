@@ -44,6 +44,8 @@ impl fmt::Debug for SafeTitle {
 
 #[cfg(test)]
 mod tests {
+    use sqlx::{Connection, SqliteConnection};
+
     use crate::domain::normalized_event::SourceSessionId;
     use crate::domain::session::format_fallback_title;
 
@@ -74,8 +76,8 @@ mod tests {
         assert!(SafeTitle::from_session_index_thread_name(" \u{0000}\n\t ").is_none());
     }
 
-    #[test]
-    fn source_session_id_debug_is_redacted() {
+    #[tokio::test]
+    async fn source_session_id_debug_is_redacted() {
         let source_session_id =
             SourceSessionId::parse("01234567-89ab-cdef-0123-456789abcdef").unwrap();
         let debug = format!("{source_session_id:?}");
@@ -83,6 +85,12 @@ mod tests {
         assert_eq!(debug, "SourceSessionId([REDACTED])");
         assert!(!debug.contains("01234567-89ab-cdef-0123-456789abcdef"));
 
-        let _query = sqlx::query("SELECT ?").bind(source_session_id);
+        let mut connection = SqliteConnection::connect(":memory:").await.unwrap();
+        let bound: String = sqlx::query_scalar("SELECT ?")
+            .bind(source_session_id)
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        assert_eq!(bound, "01234567-89ab-cdef-0123-456789abcdef");
     }
 }

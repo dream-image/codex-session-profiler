@@ -1,7 +1,7 @@
 use std::fmt;
 
 use sqlx::Type;
-use uuid::Uuid;
+use uuid::{Uuid, fmt::Hyphenated};
 
 use crate::privacy::SafeTitle;
 
@@ -9,15 +9,21 @@ pub const NORMALIZED_EVENT_SCHEMA_V1: u16 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Type)]
 #[sqlx(transparent)]
-pub struct SourceSessionId(Uuid);
+pub struct SourceSessionId(Hyphenated);
 
 impl SourceSessionId {
     pub fn parse(value: &str) -> Option<Self> {
-        Uuid::parse_str(value).ok().map(Self)
+        Uuid::parse_str(value).ok().map(Uuid::hyphenated).map(Self)
     }
 
     pub fn short_id(&self) -> String {
-        self.0.simple().to_string().chars().take(8).collect()
+        self.0
+            .as_uuid()
+            .simple()
+            .to_string()
+            .chars()
+            .take(8)
+            .collect()
     }
 }
 
