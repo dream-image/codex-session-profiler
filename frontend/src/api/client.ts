@@ -34,7 +34,7 @@ export class CatalogClient {
   private readonly request: typeof fetch
 
   constructor(request: typeof fetch = fetch) {
-    this.request = request
+    this.request = request.bind(globalThis)
   }
 
   async getCatalog(signal?: AbortSignal): Promise<CatalogSnapshot> {
