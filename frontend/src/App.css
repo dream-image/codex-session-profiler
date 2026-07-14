@@ -317,6 +317,118 @@
   font-weight: 700;
 }
 
+.analysis-panel {
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgb(247 248 251 / 90%);
+}
+
+.analysis-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.analysis-heading .eyebrow {
+  margin: 0 0 8px;
+}
+
+.analysis-heading h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 1.35rem;
+  letter-spacing: -0.03em;
+}
+
+.analysis-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.analysis-stage {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.analysis-stage span,
+.analysis-stage small,
+.analysis-segments small {
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+}
+
+.analysis-stage strong {
+  color: var(--ink-strong);
+  font-size: 0.95rem;
+}
+
+.analysis-meta,
+.analysis-empty {
+  margin: 14px 0 0;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+}
+
+.analysis-segments {
+  display: grid;
+  gap: 7px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.analysis-segments li {
+  display: grid;
+  grid-template-columns: 5px minmax(90px, 1fr) auto 44px;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px 0 0;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-strong);
+  font-size: 0.82rem;
+}
+
+.analysis-segment-bar {
+  align-self: stretch;
+  border-radius: 8px 0 0 8px;
+  background: var(--ink-muted);
+}
+
+.stage-thinking .analysis-segment-bar,
+.analysis-segment-bar.stage-thinking {
+  background: #8c6be8;
+}
+
+.stage-api_request .analysis-segment-bar,
+.analysis-segment-bar.stage-api_request {
+  background: var(--accent);
+}
+
+.stage-tool_call .analysis-segment-bar,
+.analysis-segment-bar.stage-tool_call {
+  background: #e58b4a;
+}
+
+.stage-waiting .analysis-segment-bar,
+.analysis-segment-bar.stage-waiting {
+  background: #b3b7c1;
+}
+
+.stage-output .analysis-segment-bar,
+.analysis-segment-bar.stage-output {
+  background: var(--success);
+}
+
 .rollout-health-heading,
 .rollout-warnings,
 .session-health,

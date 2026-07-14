@@ -15,8 +15,8 @@ use crate::store::StoreHandle;
 use crate::store::queries::CatalogQuery;
 
 use self::handlers::{
-    clear_sessions, delete_session, get_catalog, get_otlp, get_session_evidence, ingest_otlp,
-    restore_ignored, set_otlp,
+    clear_sessions, delete_session, get_catalog, get_otlp, get_session_analysis,
+    get_session_evidence, ingest_otlp, restore_ignored, set_otlp,
 };
 use self::security::{
     ApiSecurityState, MAX_MUTATION_BODY_BYTES, ProcessSecurityState, enforce_request_security,
@@ -72,6 +72,10 @@ pub(crate) fn api_routes(state: ApiState) -> Router {
         .route(
             "/api/v1/sessions/{record_id}/evidence",
             get(get_session_evidence),
+        )
+        .route(
+            "/api/v1/sessions/{record_id}/analysis",
+            get(get_session_analysis),
         )
         .route("/api/v1/sessions/{record_id}", delete(delete_session))
         .route("/api/v1/sessions/clear", post(clear_sessions))

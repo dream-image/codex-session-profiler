@@ -6,6 +6,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
+use crate::analysis::{AnalysisSnapshot, OtlpAnalysisFact, RolloutAnalysisFact, build_analysis};
 use crate::domain::session::{
     IgnoredId, IgnoredSessionRecord, RecordId, ScanGeneration, ScanProgress, ScanState,
     SessionRecord,
@@ -188,6 +189,59 @@ impl CatalogQuery {
                 })
             })
             .collect()
+    }
+
+    pub async fn analysis_for_record(&self, record_id: RecordId) -> StoreReply<AnalysisSnapshot> {
+        let rollout_rows = sqlx::query(
+            "SELECT event_kind, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, occurred_at_ms FROM normalized_events WHERE record_id = ? ORDER BY occurred_at_ms ASC, source_revision ASC",
+        )
+        .bind(record_id.0.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(store_database_error)?;
+        let rollout_facts = rollout_rows
+            .into_iter()
+            .map(|row| {
+                Ok(RolloutAnalysisFact {
+                    event_kind: row.try_get("event_kind").map_err(store_database_error)?,
+                    lifecycle_kind: row
+                        .try_get("lifecycle_kind")
+                        .map_err(store_database_error)?,
+                    lifecycle_id: row.try_get("lifecycle_id").map_err(store_database_error)?,
+                    turn_id: row.try_get("turn_id").map_err(store_database_error)?,
+                    item_id: row.try_get("item_id").map_err(store_database_error)?,
+                    item_kind: row.try_get("item_kind").map_err(store_database_error)?,
+                    occurred_at_ms: row
+                        .try_get("occurred_at_ms")
+                        .map_err(store_database_error)?,
+                })
+            })
+            .collect::<StoreReply<Vec<_>>>()?;
+        let otlp_rows = sqlx::query(
+            "SELECT event_name, tool_kind, duration_ms, occurred_at_ms FROM otlp_evidence WHERE record_id = ? ORDER BY occurred_at_ms ASC, fingerprint ASC",
+        )
+        .bind(record_id.0.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(store_database_error)?;
+        let otlp_facts = otlp_rows
+            .into_iter()
+            .map(|row| {
+                Ok(OtlpAnalysisFact {
+                    event_name: row.try_get("event_name").map_err(store_database_error)?,
+                    tool_kind: row.try_get("tool_kind").map_err(store_database_error)?,
+                    duration_ms: row
+                        .try_get::<Option<i64>, _>("duration_ms")
+                        .map_err(store_database_error)?
+                        .map(from_storage_u64)
+                        .transpose()?,
+                    occurred_at_ms: row
+                        .try_get("occurred_at_ms")
+                        .map_err(store_database_error)?,
+                })
+            })
+            .collect::<StoreReply<Vec<_>>>()?;
+        Ok(build_analysis(&rollout_facts, &otlp_facts))
     }
 }
 

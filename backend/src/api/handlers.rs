@@ -14,8 +14,8 @@ use crate::store::{
 
 use super::ApiState;
 use super::dto::{
-    CatalogSnapshotDto, ClearSessionsConflictResponse, ClearSessionsRequest, ClearSessionsResponse,
-    EmptyMutationRequest, OtlpEvidenceDto, OtlpStatusDto, OtlpToggleRequest,
+    AnalysisSnapshotDto, CatalogSnapshotDto, ClearSessionsConflictResponse, ClearSessionsRequest,
+    ClearSessionsResponse, EmptyMutationRequest, OtlpEvidenceDto, OtlpStatusDto, OtlpToggleRequest,
 };
 
 const OTLP_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-codex-profiler-token");
@@ -55,6 +55,21 @@ pub async fn get_session_evidence(
         .map(OtlpEvidenceDto::from)
         .collect();
     Ok(Json(evidence))
+}
+
+pub async fn get_session_analysis(
+    State(state): State<ApiState>,
+    Path(record_id): Path<String>,
+) -> Result<Json<AnalysisSnapshotDto>, ApiError> {
+    let record_id = Uuid::parse_str(&record_id)
+        .map(RecordId)
+        .map_err(|_| ApiError::BadRequest)?;
+    let analysis = state
+        .query
+        .analysis_for_record(record_id)
+        .await
+        .map_err(ApiError::from_store)?;
+    Ok(Json(AnalysisSnapshotDto::from(analysis)))
 }
 
 pub async fn set_otlp(

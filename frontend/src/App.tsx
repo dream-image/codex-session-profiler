@@ -8,9 +8,10 @@ import { ClearSessionsDialog } from './components/ClearSessionsDialog'
 import { DeleteSessionDialog } from './components/DeleteSessionDialog'
 import { IgnoredSessionsPanel } from './components/IgnoredSessionsPanel'
 import { SessionList } from './components/SessionList'
+import { SessionAnalysisPanel } from './components/SessionAnalysisPanel'
 import { isTerminalScanState } from './hooks/catalogPolling'
 import { useSessionCatalog } from './hooks/useSessionCatalog'
-import type { CatalogSnapshot, OtlpStatus, SessionRecord } from './model/catalog'
+import type { AnalysisSnapshot, CatalogSnapshot, OtlpStatus, SessionRecord } from './model/catalog'
 import { isEmptyCatalogScanState } from './model/catalogPresentation'
 
 type CatalogViewProps = {
@@ -42,6 +43,9 @@ type CatalogViewProps = {
   otlpPending: boolean
   otlpError: string | null
   onToggleOtlp: (enabled: boolean) => Promise<void>
+  analysis: AnalysisSnapshot | null
+  analysisLoading: boolean
+  analysisError: string | null
 }
 
 export function CatalogView({
@@ -73,6 +77,9 @@ export function CatalogView({
   otlpPending,
   otlpError,
   onToggleOtlp,
+  analysis,
+  analysisLoading,
+  analysisError,
 }: CatalogViewProps) {
   const hasSessions = snapshot !== null && snapshot.sessions.length > 0
   const showEmptyState =
@@ -156,6 +163,14 @@ export function CatalogView({
           onSelect={onSelectRecord}
           onDelete={onRequestDelete}
         />
+        ) : null}
+        {selectedSession !== null ? (
+          <SessionAnalysisPanel
+            session={selectedSession}
+            analysis={analysis}
+            loading={analysisLoading}
+            error={analysisError}
+          />
         ) : null}
         {showEmptyState && snapshot !== null ? (
           <CatalogEmptyState scan={snapshot.scan} />
@@ -263,6 +278,9 @@ function App() {
       onToggleOtlp={async (enabled) => {
         await catalog.setOtlpEnabled(enabled)
       }}
+      analysis={catalog.analysis}
+      analysisLoading={catalog.analysisLoading}
+      analysisError={catalog.analysisError}
     />
   )
 }

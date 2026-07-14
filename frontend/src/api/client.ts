@@ -1,4 +1,4 @@
-import type { CatalogSnapshot, OtlpStatus } from '../model/catalog'
+import type { AnalysisSnapshot, CatalogSnapshot, OtlpStatus } from '../model/catalog'
 
 export type ClearSessionsInput = {
   readonly confirmation: string
@@ -66,6 +66,15 @@ export class CatalogClient {
     })
     if (!response.ok) throw new Error('otlp_toggle_failed')
     return (await response.json()) as OtlpStatus
+  }
+
+  async getAnalysis(recordId: string, signal?: AbortSignal): Promise<AnalysisSnapshot> {
+    const response = await this.request(
+      `/api/v1/sessions/${encodeURIComponent(recordId)}/analysis`,
+      { signal },
+    )
+    if (!response.ok) throw new Error('analysis_load_failed')
+    return (await response.json()) as AnalysisSnapshot
   }
 
   async deleteSession(recordId: string): Promise<void> {

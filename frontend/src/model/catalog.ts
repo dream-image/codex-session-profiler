@@ -117,3 +117,27 @@ export type OtlpStatus = {
   readonly lastReceivedAt: number | null
   readonly lastLagMs: number | null
 }
+
+export type AnalysisStage = 'thinking' | 'api_request' | 'tool_call' | 'waiting' | 'output'
+export type AnalysisEvidence = 'exact' | 'derived' | 'estimated' | 'unknown'
+
+export type AnalysisSnapshot = {
+  readonly schemaVersion: number
+  readonly activityStartAt: number | null
+  readonly activityEndAt: number | null
+  readonly activityDurationMs: number
+  readonly bottleneck: AnalysisStage | null
+  readonly summary: readonly {
+    readonly stage: AnalysisStage
+    readonly durationMs: number
+    readonly shareMillis: number
+  }[]
+  readonly segments: readonly {
+    readonly stage: AnalysisStage
+    readonly startAt: number
+    readonly endAt: number
+    readonly durationMs: number
+    readonly evidence: AnalysisEvidence
+    readonly source: string
+  }[]
+}

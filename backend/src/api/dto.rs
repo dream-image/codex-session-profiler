@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::analysis::{AnalysisSegment, AnalysisSnapshot, StageSummary};
 use crate::domain::session::{IgnoredSessionRecord, ScanProgress, ScanState, SessionRecord};
 use crate::domain::source_health::{Lag, LagUnknownReason, SourceHealth, WarningKind};
 use crate::otlp::OtlpStatusSnapshot;
@@ -351,6 +352,82 @@ pub struct OtlpEvidenceDto {
     occurred_at: i64,
     observed_at: i64,
     match_state: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisSnapshotDto {
+    schema_version: u16,
+    activity_start_at: Option<i64>,
+    activity_end_at: Option<i64>,
+    activity_duration_ms: u64,
+    bottleneck: Option<&'static str>,
+    summary: Vec<StageSummaryDto>,
+    segments: Vec<AnalysisSegmentDto>,
+}
+
+impl From<AnalysisSnapshot> for AnalysisSnapshotDto {
+    fn from(snapshot: AnalysisSnapshot) -> Self {
+        Self {
+            schema_version: snapshot.schema_version,
+            activity_start_at: snapshot.activity_start_at_ms,
+            activity_end_at: snapshot.activity_end_at_ms,
+            activity_duration_ms: snapshot.activity_duration_ms,
+            bottleneck: snapshot.bottleneck.map(|stage| stage.as_str()),
+            summary: snapshot
+                .summary
+                .into_iter()
+                .map(StageSummaryDto::from)
+                .collect(),
+            segments: snapshot
+                .segments
+                .into_iter()
+                .map(AnalysisSegmentDto::from)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageSummaryDto {
+    stage: &'static str,
+    duration_ms: u64,
+    share_millis: u64,
+}
+
+impl From<StageSummary> for StageSummaryDto {
+    fn from(summary: StageSummary) -> Self {
+        Self {
+            stage: summary.stage.as_str(),
+            duration_ms: summary.duration_ms,
+            share_millis: summary.share_millis,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisSegmentDto {
+    stage: &'static str,
+    start_at: i64,
+    end_at: i64,
+    duration_ms: u64,
+    evidence: &'static str,
+    source: &'static str,
+}
+
+impl From<AnalysisSegment> for AnalysisSegmentDto {
+    fn from(segment: AnalysisSegment) -> Self {
+        Self {
+            stage: segment.stage.as_str(),
+            start_at: segment.start_at_ms,
+            end_at: segment.end_at_ms,
+            duration_ms: segment.duration_ms,
+            evidence: segment.evidence.as_str(),
+            source: segment.source,
+        }
+    }
 }
 
 impl From<OtlpEvidenceRecord> for OtlpEvidenceDto {

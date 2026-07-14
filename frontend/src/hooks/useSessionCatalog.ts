@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ManagementConflict, type CatalogClient } from '../api/client'
-import type { OtlpStatus } from '../model/catalog'
+import type { AnalysisSnapshot, OtlpStatus } from '../model/catalog'
 import {
   CatalogPollController,
   isTerminalScanState,
@@ -30,6 +30,9 @@ export function useSessionCatalog(client: CatalogClient) {
   const [otlpStatus, setOtlpStatus] = useState<OtlpStatus | null>(null)
   const [otlpPending, setOtlpPending] = useState(false)
   const [otlpError, setOtlpError] = useState<string | null>(null)
+  const [analysis, setAnalysis] = useState<AnalysisSnapshot | null>(null)
+  const [analysisLoading, setAnalysisLoading] = useState(false)
+  const [analysisError, setAnalysisError] = useState<string | null>(null)
   const deleteInFlight = useRef(false)
   const clearInFlight = useRef(false)
   const restoreInFlight = useRef(false)
@@ -68,6 +71,32 @@ export function useSessionCatalog(client: CatalogClient) {
   const selectedSession =
     snapshot?.sessions.find(({ recordId }) => recordId === selectedRecordId) ??
     null
+
+  useEffect(() => {
+    if (selectedRecordId === null) {
+      setAnalysis(null)
+      setAnalysisError(null)
+      return
+    }
+    const controller = new AbortController()
+    setAnalysisLoading(true)
+    setAnalysisError(null)
+    void client
+      .getAnalysis(selectedRecordId, controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setAnalysis(next)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setAnalysis(null)
+          setAnalysisError('分析读取失败。')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAnalysisLoading(false)
+      })
+    return () => controller.abort()
+  }, [client, selectedRecordId, snapshot?.revision])
 
   const selectRecord = (recordId: string) => {
     if (snapshot?.sessions.some(({ recordId: current }) => current === recordId)) {
@@ -188,6 +217,9 @@ export function useSessionCatalog(client: CatalogClient) {
     otlpStatus,
     otlpPending,
     otlpError,
+    analysis,
+    analysisLoading,
+    analysisError,
     setClearConfirmation,
     deleteRecord,
     clearAll,
