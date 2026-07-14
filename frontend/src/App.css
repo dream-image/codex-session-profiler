@@ -191,6 +191,23 @@
   font-weight: 700;
 }
 
+.catalog-heading > .catalog-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.catalog-actions button,
+.ignored-panel button {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink-strong);
+  background: var(--surface);
+  cursor: pointer;
+}
+
 .catalog-status {
   align-items: flex-end;
   justify-content: space-between;
@@ -325,6 +342,69 @@
   font-size: 0.84rem;
 }
 
+.ignored-panel {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.ignored-heading,
+.ignored-panel li,
+.ignored-panel li > div {
+  display: flex;
+}
+
+.ignored-heading,
+.ignored-panel li {
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.ignored-heading h3 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 1rem;
+}
+
+.ignored-heading span {
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  background: rgb(16 24 40 / 5%);
+  font-size: 0.74rem;
+}
+
+.ignored-panel ul {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ignored-panel li {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgb(247 248 251 / 90%);
+}
+
+.ignored-panel li > div {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ignored-panel li strong {
+  color: var(--ink-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86rem;
+}
+
+.ignored-panel li span {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+
 .dialog-backdrop {
   position: fixed;
   z-index: 10;
@@ -352,6 +432,44 @@
   justify-content: flex-end;
   gap: 10px;
   margin-top: 24px;
+}
+
+.dialog-backdrop form {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.dialog-backdrop label {
+  color: var(--ink-strong);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.dialog-backdrop input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink-strong);
+  background: var(--surface);
+}
+
+.dialog-backdrop input:focus-visible {
+  outline: 3px solid rgb(82 109 229 / 30%);
+  outline-offset: 2px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.dialog-error {
+  color: #9f2f38;
+  font-size: 0.84rem;
 }
 
 button:focus-visible {
@@ -395,11 +513,29 @@ button:disabled {
     flex-direction: column;
   }
 
+  .catalog-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .catalog-heading > .catalog-actions {
+    justify-content: space-between;
+  }
+
   .catalog-status dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .session-card button {
+    align-self: flex-start;
+  }
+
+  .ignored-panel li {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .ignored-panel button {
     align-self: flex-start;
   }
 }

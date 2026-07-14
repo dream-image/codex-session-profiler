@@ -407,10 +407,23 @@ try {
     loading: false,
     error: null,
     selectedSession: null,
-    deleting: false,
+    deletePending: false,
+    deleteError: null,
+    clearDialogOpen: false,
+    clearAvailable: false,
+    clearConfirmation: "",
+    clearPending: false,
+    clearError: null,
+    restorePendingId: null,
+    restoreError: null,
     onSelectSession: () => {},
     onCancelDelete: () => {},
     onConfirmDelete: async () => {},
+    onOpenClear: () => {},
+    onCancelClear: () => {},
+    onClearConfirmationChange: () => {},
+    onConfirmClear: async () => {},
+    onRestore: async () => {},
   }
   const partialMarkup = renderToStaticMarkup(
     React.createElement(CatalogView, { ...viewProps, snapshot: partial }),
@@ -433,6 +446,254 @@ try {
   )
   assert.ok(emptyMarkup.includes(emptyPresentation.heading))
   assert.ok(emptyMarkup.includes(emptyPresentation.action))
+} finally {
+  clearTimeout(deadline)
+  if (server) await server.close()
+}
+NODE
+    )
+}
+
+management() {
+    (
+        cd "$repo_root/frontend"
+        node --input-type=module <<'NODE'
+import assert from "node:assert/strict"
+import React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { createServer } from "vite"
+
+const deadline = setTimeout(() => process.exit(124), 25_000)
+let server
+
+const scan = (state, discovered) => ({
+  state,
+  generation: 9,
+  progress: { examined: discovered, discovered },
+})
+const firstSession = {
+  recordId: "local-record-one",
+  shortId: "aa11bb22",
+  displayTitle: "Safe first title",
+  hasExplicitTitle: true,
+  createdAt: 1_720_958_400_000,
+  updatedAt: 1_720_958_401_000,
+  archived: false,
+}
+const secondSession = {
+  ...firstSession,
+  recordId: "local-record-two",
+  shortId: "cc33dd44",
+  displayTitle: "Safe second title",
+}
+const thirdSession = {
+  ...firstSession,
+  recordId: "local-record-three",
+  shortId: "ee55ff66",
+  displayTitle: "Safe third title",
+}
+const ignored = {
+  ignoredId: "local-ignored-one",
+  shortId: "77889900",
+  ignoredAt: 1_720_958_402_000,
+}
+const snapshot = ({ instance, revision, sessions, ignoredRecords, token }) => ({
+  revision,
+  serverInstanceId: instance,
+  resolvedCodexHome: "/safe/codex-home",
+  scan: scan("complete", sessions.length),
+  sessions,
+  ignored: ignoredRecords,
+  mutationToken: token,
+})
+const initial = snapshot({
+  instance: "instance-a",
+  revision: 10,
+  sessions: [firstSession, secondSession],
+  ignoredRecords: [ignored],
+  token: "token-a",
+})
+const afterDelete = snapshot({
+  instance: "instance-a",
+  revision: 11,
+  sessions: [secondSession],
+  ignoredRecords: [ignored],
+  token: "token-a",
+})
+const conflictSnapshot = snapshot({
+  instance: "instance-b",
+  revision: 11,
+  sessions: [firstSession, secondSession, thirdSession],
+  ignoredRecords: [ignored],
+  token: "token-b",
+})
+const afterClear = snapshot({
+  instance: "instance-b",
+  revision: 12,
+  sessions: [],
+  ignoredRecords: [ignored],
+  token: "token-b",
+})
+const afterRestore = snapshot({
+  instance: "instance-b",
+  revision: 13,
+  sessions: [firstSession],
+  ignoredRecords: [],
+  token: "token-b",
+})
+
+try {
+  server = await createServer({
+    root: process.cwd(),
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  })
+  const { CatalogClient, ManagementConflict } = await server.ssrLoadModule("/src/api/client.ts")
+  const { CatalogView } = await server.ssrLoadModule("/src/App.tsx")
+  const { ClearSessionsDialog } = await server.ssrLoadModule("/src/components/ClearSessionsDialog.tsx")
+
+  const catalogQueue = [initial, afterDelete, conflictSnapshot, afterClear, afterRestore]
+  const requests = []
+  let clearAttempts = 0
+  const capturedFetch = async (input, init = {}) => {
+    const request = { url: String(input), init }
+    requests.push(request)
+    if (request.url === "/api/v1/catalog") {
+      const body = catalogQueue.shift()
+      assert.ok(body, "unexpected catalog refresh")
+      return Response.json(body)
+    }
+    if (request.url === "/api/v1/sessions/clear") {
+      clearAttempts += 1
+      if (clearAttempts === 1) {
+        return Response.json({ currentRevision: 11, currentCount: 3 }, { status: 409 })
+      }
+      return Response.json({ revision: 12, clearedCount: 3 })
+    }
+    if (request.url.startsWith("/api/v1/ignored/")) {
+      return Response.json(afterRestore)
+    }
+    return new Response(null, { status: 204 })
+  }
+
+  const client = new CatalogClient(capturedFetch)
+  await client.getCatalog()
+  await client.deleteSession(firstSession.recordId)
+  await client.getCatalog()
+
+  let conflict
+  try {
+    await client.clearSessions({
+      confirmation: "清空",
+      expectedRevision: afterDelete.revision,
+      expectedCount: afterDelete.sessions.length,
+    })
+  } catch (error) {
+    conflict = error
+  }
+  assert.ok(conflict instanceof ManagementConflict)
+  assert.deepEqual(conflict.currentSnapshot, conflictSnapshot)
+  assert.equal(conflict.currentSnapshot.sessions.length, 3)
+
+  await client.clearSessions({
+    confirmation: "清空",
+    expectedRevision: conflictSnapshot.revision,
+    expectedCount: conflictSnapshot.sessions.length,
+  })
+  await client.getCatalog()
+  await client.restoreIgnored(ignored.ignoredId)
+  await client.getCatalog()
+  assert.equal(catalogQueue.length, 0)
+
+  const mutationRequests = requests.filter(request => request.url !== "/api/v1/catalog")
+  assert.equal(mutationRequests.length, 4)
+  const [deleteRequest, staleClear, committedClear, restoreRequest] = mutationRequests
+  assert.equal(deleteRequest.url, "/api/v1/sessions/local-record-one")
+  assert.equal(deleteRequest.init.method, "DELETE")
+  assert.equal(deleteRequest.init.body, "{}")
+  assert.equal(staleClear.url, "/api/v1/sessions/clear")
+  assert.equal(committedClear.url, "/api/v1/sessions/clear")
+  assert.deepEqual(JSON.parse(staleClear.init.body), {
+    confirmation: "清空",
+    expectedRevision: 11,
+    expectedCount: 1,
+  })
+  assert.deepEqual(JSON.parse(committedClear.init.body), {
+    confirmation: "清空",
+    expectedRevision: 11,
+    expectedCount: 3,
+  })
+  assert.equal(restoreRequest.url, "/api/v1/ignored/local-ignored-one/restore")
+  assert.equal(restoreRequest.init.method, "POST")
+  assert.equal(restoreRequest.init.body, "{}")
+  for (const request of mutationRequests) {
+    const headers = new Headers(request.init.headers)
+    assert.equal(headers.get("content-type"), "application/json")
+    assert.equal(headers.get("origin"), null)
+    assert.deepEqual([...headers.keys()].sort(), [
+      "content-type",
+      "x-codex-profiler-token",
+    ])
+    assert.ok(!request.url.includes("11111111-2222-4333-8444-555555555555"))
+    assert.ok(!String(request.init.body).includes(firstSession.displayTitle))
+  }
+  assert.equal(new Headers(deleteRequest.init.headers).get("x-codex-profiler-token"), "token-a")
+  assert.equal(new Headers(staleClear.init.headers).get("x-codex-profiler-token"), "token-a")
+  assert.equal(new Headers(committedClear.init.headers).get("x-codex-profiler-token"), "token-b")
+  assert.equal(new Headers(restoreRequest.init.headers).get("x-codex-profiler-token"), "token-b")
+
+  const noOp = async () => {}
+  const viewProps = {
+    snapshot: conflictSnapshot,
+    loading: false,
+    error: null,
+    selectedSession: firstSession,
+    deletePending: false,
+    deleteError: null,
+    clearDialogOpen: true,
+    clearAvailable: true,
+    clearConfirmation: "",
+    clearPending: false,
+    clearError: "目录已变化，请按新的数量重新确认。",
+    restorePendingId: null,
+    restoreError: null,
+    onSelectSession: () => {},
+    onCancelDelete: () => {},
+    onConfirmDelete: noOp,
+    onOpenClear: () => {},
+    onCancelClear: () => {},
+    onClearConfirmationChange: () => {},
+    onConfirmClear: noOp,
+    onRestore: noOp,
+  }
+  const markup = renderToStaticMarkup(React.createElement(CatalogView, viewProps))
+  assert.ok(markup.includes(firstSession.displayTitle))
+  assert.ok(markup.includes(firstSession.shortId))
+  assert.ok(markup.includes("清空全部（3）"))
+  assert.ok(markup.includes("当前已提交的 3 条"))
+  assert.ok(markup.includes(ignored.shortId))
+  assert.ok(markup.includes("忽略于"))
+  assert.ok(markup.includes("重新导入"))
+  assert.ok(!markup.includes(firstSession.recordId))
+  assert.ok(!markup.includes(ignored.ignoredId))
+
+  const dialogProps = {
+    count: 3,
+    pending: false,
+    error: null,
+    onConfirmationChange: () => {},
+    onCancel: () => {},
+    onConfirm: noOp,
+  }
+  const exactMarkup = renderToStaticMarkup(
+    React.createElement(ClearSessionsDialog, { ...dialogProps, confirmation: "清空" }),
+  )
+  const paddedMarkup = renderToStaticMarkup(
+    React.createElement(ClearSessionsDialog, { ...dialogProps, confirmation: " 清空" }),
+  )
+  assert.ok(exactMarkup.includes('<button type="submit">确认清空</button>'))
+  assert.ok(paddedMarkup.includes('<button type="submit" disabled="">确认清空</button>'))
 } finally {
   clearTimeout(deadline)
   if (server) await server.close()
@@ -573,13 +834,25 @@ fi
 
 case "$1" in
     list)
-        printf '%s\n' "walking-skeleton" "frontend-behavior"
+        printf '%s\n' "walking-skeleton" "frontend-behavior" "management" "all"
         ;;
     walking-skeleton)
         walking_skeleton
         ;;
     frontend-behavior)
         frontend_behavior
+        ;;
+    management)
+        management
+        ;;
+    all)
+        for scenario in walking-skeleton frontend-behavior management; do
+            if [[ "${SMOKE_E2E_DRY_RUN:-0}" == "1" ]]; then
+                printf '%s\n' "$scenario"
+            else
+                "$script_dir/smoke-e2e" "$scenario"
+            fi
+        done
         ;;
     *)
         exit 64

@@ -4,7 +4,9 @@ import './App.css'
 import { CatalogClient } from './api/client'
 import { CatalogEmptyState } from './components/CatalogEmptyState'
 import { CatalogStatus } from './components/CatalogStatus'
+import { ClearSessionsDialog } from './components/ClearSessionsDialog'
 import { DeleteSessionDialog } from './components/DeleteSessionDialog'
+import { IgnoredSessionsPanel } from './components/IgnoredSessionsPanel'
 import { SessionList } from './components/SessionList'
 import { isTerminalScanState } from './hooks/catalogPolling'
 import { useSessionCatalog } from './hooks/useSessionCatalog'
@@ -16,10 +18,23 @@ type CatalogViewProps = {
   loading: boolean
   error: string | null
   selectedSession: SessionRecord | null
-  deleting: boolean
+  deletePending: boolean
+  deleteError: string | null
+  clearDialogOpen: boolean
+  clearAvailable: boolean
+  clearConfirmation: string
+  clearPending: boolean
+  clearError: string | null
+  restorePendingId: string | null
+  restoreError: string | null
   onSelectSession: (session: SessionRecord) => void
   onCancelDelete: () => void
   onConfirmDelete: () => Promise<void>
+  onOpenClear: () => void
+  onCancelClear: () => void
+  onClearConfirmationChange: (value: string) => void
+  onConfirmClear: () => Promise<void>
+  onRestore: (ignoredId: string) => Promise<void>
 }
 
 export function CatalogView({
@@ -27,10 +42,23 @@ export function CatalogView({
   loading,
   error,
   selectedSession,
-  deleting,
+  deletePending,
+  deleteError,
+  clearDialogOpen,
+  clearAvailable,
+  clearConfirmation,
+  clearPending,
+  clearError,
+  restorePendingId,
+  restoreError,
   onSelectSession,
   onCancelDelete,
   onConfirmDelete,
+  onOpenClear,
+  onCancelClear,
+  onClearConfirmationChange,
+  onConfirmClear,
+  onRestore,
 }: CatalogViewProps) {
   const hasSessions = snapshot !== null && snapshot.sessions.length > 0
   const showEmptyState =
@@ -78,7 +106,16 @@ export function CatalogView({
             <p className="eyebrow">Committed catalog</p>
             <h2 id="catalog-title">Session 目录</h2>
           </div>
-          {loading ? <span className="loading-badge">正在加载</span> : null}
+          <div className="catalog-actions">
+            {loading ? <span className="loading-badge">正在加载</span> : null}
+            <button
+              type="button"
+              disabled={!clearAvailable || clearPending}
+              onClick={onOpenClear}
+            >
+              清空全部（{snapshot?.sessions.length ?? 0}）
+            </button>
+          </div>
         </div>
 
         {error !== null ? <p role="alert" className="catalog-error">{error}</p> : null}
@@ -99,14 +136,34 @@ export function CatalogView({
         {showEmptyState && snapshot !== null ? (
           <CatalogEmptyState scan={snapshot.scan} />
         ) : null}
+        {snapshot !== null ? (
+          <IgnoredSessionsPanel
+            ignored={snapshot.ignored}
+            pendingIgnoredId={restorePendingId}
+            error={restoreError}
+            onRestore={onRestore}
+          />
+        ) : null}
       </section>
 
       {selectedSession !== null ? (
         <DeleteSessionDialog
           session={selectedSession}
-          pending={deleting}
+          pending={deletePending}
+          error={deleteError}
           onCancel={onCancelDelete}
           onConfirm={onConfirmDelete}
+        />
+      ) : null}
+      {clearDialogOpen && snapshot !== null ? (
+        <ClearSessionsDialog
+          count={snapshot.sessions.length}
+          confirmation={clearConfirmation}
+          pending={clearPending}
+          error={clearError}
+          onConfirmationChange={onClearConfirmationChange}
+          onCancel={onCancelClear}
+          onConfirm={onConfirmClear}
         />
       ) : null}
     </main>
@@ -115,40 +172,60 @@ export function CatalogView({
 
 function App() {
   const client = useRef(new CatalogClient()).current
-  const { snapshot, loading, error: pollingError, refresh } =
-    useSessionCatalog(client)
+  const catalog = useSessionCatalog(client)
   const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(
     null,
   )
-  const [deleting, setDeleting] = useState(false)
-  const [mutationError, setMutationError] = useState<string | null>(null)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
 
   const confirmDelete = async () => {
-    if (selectedSession === null || deleting) return
-
-    setDeleting(true)
-    setMutationError(null)
-    try {
-      await client.deleteSession(selectedSession.recordId)
-      await refresh()
+    if (selectedSession === null) return
+    if (await catalog.deleteRecord(selectedSession.recordId)) {
       setSelectedSession(null)
-    } catch {
-      setMutationError('删除失败，请重试。')
-    } finally {
-      setDeleting(false)
     }
+  }
+
+  const confirmClear = async () => {
+    if (await catalog.clearAll()) setClearDialogOpen(false)
   }
 
   return (
     <CatalogView
-      snapshot={snapshot}
-      loading={loading}
-      error={mutationError ?? pollingError}
+      snapshot={catalog.snapshot}
+      loading={catalog.loading}
+      error={catalog.error}
       selectedSession={selectedSession}
-      deleting={deleting}
-      onSelectSession={setSelectedSession}
-      onCancelDelete={() => setSelectedSession(null)}
+      deletePending={catalog.deletePending}
+      deleteError={catalog.deleteError}
+      clearDialogOpen={clearDialogOpen}
+      clearAvailable={catalog.clearAvailable}
+      clearConfirmation={catalog.clearConfirmation}
+      clearPending={catalog.clearPending}
+      clearError={catalog.clearError}
+      restorePendingId={catalog.restorePendingId}
+      restoreError={catalog.restoreError}
+      onSelectSession={(session) => {
+        catalog.dismissDeleteError()
+        setSelectedSession(session)
+      }}
+      onCancelDelete={() => {
+        catalog.dismissDeleteError()
+        setSelectedSession(null)
+      }}
       onConfirmDelete={confirmDelete}
+      onOpenClear={() => {
+        catalog.dismissClear()
+        setClearDialogOpen(true)
+      }}
+      onCancelClear={() => {
+        catalog.dismissClear()
+        setClearDialogOpen(false)
+      }}
+      onClearConfirmationChange={catalog.setClearConfirmation}
+      onConfirmClear={confirmClear}
+      onRestore={async (ignoredId) => {
+        await catalog.restoreRecord(ignoredId)
+      }}
     />
   )
 }
