@@ -1,53 +1,46 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import './App.css'
 import { CatalogClient } from './api/client'
+import { CatalogEmptyState } from './components/CatalogEmptyState'
+import { CatalogStatus } from './components/CatalogStatus'
 import { DeleteSessionDialog } from './components/DeleteSessionDialog'
 import { SessionList } from './components/SessionList'
+import { isTerminalScanState } from './hooks/catalogPolling'
+import { useSessionCatalog } from './hooks/useSessionCatalog'
 import type { CatalogSnapshot, SessionRecord } from './model/catalog'
+import { isEmptyCatalogScanState } from './model/catalogPresentation'
 
-function App() {
-  const client = useRef(new CatalogClient()).current
-  const [catalog, setCatalog] = useState<CatalogSnapshot | null>(null)
-  const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(
-    null,
-  )
-  const [deleting, setDeleting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+type CatalogViewProps = {
+  snapshot: CatalogSnapshot | null
+  loading: boolean
+  error: string | null
+  selectedSession: SessionRecord | null
+  deleting: boolean
+  onSelectSession: (session: SessionRecord) => void
+  onCancelDelete: () => void
+  onConfirmDelete: () => Promise<void>
+}
 
-  useEffect(() => {
-    let active = true
-
-    void client
-      .getCatalog()
-      .then((snapshot) => {
-        if (active) setCatalog(snapshot)
-      })
-      .catch(() => {
-        if (active) setError('无法加载 Session 目录。')
-      })
-
-    return () => {
-      active = false
-    }
-  }, [client])
-
-  const confirmDelete = async () => {
-    if (selectedSession === null || deleting) return
-
-    setDeleting(true)
-    setError(null)
-    try {
-      await client.deleteSession(selectedSession.recordId)
-      const snapshot = await client.getCatalog()
-      setCatalog(snapshot)
-      setSelectedSession(null)
-    } catch {
-      setError('删除失败，请重试。')
-    } finally {
-      setDeleting(false)
-    }
-  }
+export function CatalogView({
+  snapshot,
+  loading,
+  error,
+  selectedSession,
+  deleting,
+  onSelectSession,
+  onCancelDelete,
+  onConfirmDelete,
+}: CatalogViewProps) {
+  const hasSessions = snapshot !== null && snapshot.sessions.length > 0
+  const showEmptyState =
+    snapshot !== null &&
+    !hasSessions &&
+    isEmptyCatalogScanState(snapshot.scan)
+  const showPartialWarning =
+    snapshot !== null &&
+    (!isTerminalScanState(snapshot.scan) ||
+      (hasSessions && snapshot.scan.state !== 'complete'))
 
   return (
     <main className="app-shell">
@@ -79,18 +72,32 @@ function App() {
         </aside>
       </section>
 
-      <section aria-labelledby="catalog-title">
-        <h2 id="catalog-title">Session 目录</h2>
-        {catalog === null && error === null ? <p>正在加载…</p> : null}
-        {error !== null ? <p role="alert">{error}</p> : null}
-        {catalog !== null ? (
-          <>
-            <p>扫描目录：{catalog.resolvedCodexHome}</p>
-            <SessionList
-              sessions={catalog.sessions}
-              onDelete={setSelectedSession}
-            />
-          </>
+      <section className="catalog-panel" aria-labelledby="catalog-title">
+        <div className="catalog-heading">
+          <div>
+            <p className="eyebrow">Committed catalog</p>
+            <h2 id="catalog-title">Session 目录</h2>
+          </div>
+          {loading ? <span className="loading-badge">正在加载</span> : null}
+        </div>
+
+        {error !== null ? <p role="alert" className="catalog-error">{error}</p> : null}
+        {snapshot !== null ? <CatalogStatus snapshot={snapshot} /> : null}
+        {showPartialWarning ? (
+          <p className="catalog-warning" role="status">
+            {hasSessions
+              ? '扫描结果仍在更新，以下是已提交的 Session。'
+              : '正在扫描，Session 会在提交后逐步显示。'}
+          </p>
+        ) : null}
+        {hasSessions && snapshot !== null ? (
+          <SessionList
+            sessions={snapshot.sessions}
+            onDelete={onSelectSession}
+          />
+        ) : null}
+        {showEmptyState && snapshot !== null ? (
+          <CatalogEmptyState scan={snapshot.scan} />
         ) : null}
       </section>
 
@@ -98,11 +105,51 @@ function App() {
         <DeleteSessionDialog
           session={selectedSession}
           pending={deleting}
-          onCancel={() => setSelectedSession(null)}
-          onConfirm={confirmDelete}
+          onCancel={onCancelDelete}
+          onConfirm={onConfirmDelete}
         />
       ) : null}
     </main>
+  )
+}
+
+function App() {
+  const client = useRef(new CatalogClient()).current
+  const { snapshot, loading, error: pollingError, refresh } =
+    useSessionCatalog(client)
+  const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(
+    null,
+  )
+  const [deleting, setDeleting] = useState(false)
+  const [mutationError, setMutationError] = useState<string | null>(null)
+
+  const confirmDelete = async () => {
+    if (selectedSession === null || deleting) return
+
+    setDeleting(true)
+    setMutationError(null)
+    try {
+      await client.deleteSession(selectedSession.recordId)
+      await refresh()
+      setSelectedSession(null)
+    } catch {
+      setMutationError('删除失败，请重试。')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <CatalogView
+      snapshot={snapshot}
+      loading={loading}
+      error={mutationError ?? pollingError}
+      selectedSession={selectedSession}
+      deleting={deleting}
+      onSelectSession={setSelectedSession}
+      onCancelDelete={() => setSelectedSession(null)}
+      onConfirmDelete={confirmDelete}
+    />
   )
 }
 

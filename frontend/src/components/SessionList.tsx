@@ -2,7 +2,7 @@ import type { SessionRecord } from '../model/catalog'
 import { SessionCard } from './SessionCard'
 
 type SessionListProps = {
-  sessions: SessionRecord[]
+  sessions: readonly SessionRecord[]
   onDelete: (session: SessionRecord) => void
 }
 

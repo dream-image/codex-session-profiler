@@ -1,40 +1,40 @@
 type ScanProgress = {
-  examined: number
-  discovered: number
+  readonly examined: number
+  readonly discovered: number
 }
 
 export type ScanState =
-  | { state: 'resolving'; generation: number; progress: ScanProgress }
-  | { state: 'enumerating'; generation: number; progress: ScanProgress }
-  | { state: 'scanning'; generation: number; progress: ScanProgress }
-  | { state: 'complete'; generation: number; progress: ScanProgress }
-  | { state: 'missing_directory'; generation: number; progress: ScanProgress }
-  | { state: 'no_sessions'; generation: number; progress: ScanProgress }
-  | { state: 'permission_denied'; generation: number; progress: ScanProgress }
-  | { state: 'incompatible_format'; generation: number; progress: ScanProgress }
+  | { readonly state: 'resolving'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'enumerating'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'scanning'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'complete'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'missing_directory'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'no_sessions'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'permission_denied'; readonly generation: number; readonly progress: ScanProgress }
+  | { readonly state: 'incompatible_format'; readonly generation: number; readonly progress: ScanProgress }
 
 export type SessionRecord = {
-  recordId: string
-  shortId: string
-  displayTitle: string
-  hasExplicitTitle: boolean
-  createdAt: number
-  updatedAt: number
-  archived: boolean
+  readonly recordId: string
+  readonly shortId: string
+  readonly displayTitle: string
+  readonly hasExplicitTitle: boolean
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly archived: boolean
 }
 
 export type IgnoredSessionRecord = {
-  ignoredId: string
-  shortId: string
-  ignoredAt: number
+  readonly ignoredId: string
+  readonly shortId: string
+  readonly ignoredAt: number
 }
 
 export type CatalogSnapshot = {
-  revision: number
-  serverInstanceId: string
-  resolvedCodexHome: string
-  scan: ScanState
-  sessions: SessionRecord[]
-  ignored: IgnoredSessionRecord[]
-  mutationToken: string
+  readonly revision: number
+  readonly serverInstanceId: string
+  readonly resolvedCodexHome: string
+  readonly scan: ScanState
+  readonly sessions: readonly SessionRecord[]
+  readonly ignored: readonly IgnoredSessionRecord[]
+  readonly mutationToken: string
 }

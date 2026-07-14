@@ -182,6 +182,265 @@ fs.writeFileSync(output, databases[0], { mode: 0o600 })
 ' "$data_dir" "$database_path_file"
 }
 
+frontend_behavior() {
+    (
+        cd "$repo_root/frontend"
+        node --input-type=module <<'NODE'
+import assert from "node:assert/strict"
+import React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { createServer } from "vite"
+
+const deadline = setTimeout(() => process.exit(124), 25_000)
+let server
+
+const progress = (examined, discovered) => ({ examined, discovered })
+const scan = (state, examined, discovered) => ({
+  state,
+  generation: 7,
+  progress: progress(examined, discovered),
+})
+const session = {
+  recordId: "local-record-id",
+  shortId: "a1b2c3d4",
+  displayTitle: "Safe catalog title",
+  hasExplicitTitle: true,
+  createdAt: 1_720_958_400_000,
+  updatedAt: 1_720_958_401_000,
+  archived: false,
+}
+const snapshot = ({ instance, revision, state, sessions = [], token }) => ({
+  revision,
+  serverInstanceId: instance,
+  resolvedCodexHome: "/safe/codex-home",
+  scan: state,
+  sessions,
+  ignored: [],
+  mutationToken: token,
+})
+const first = snapshot({
+  instance: "instance-a",
+  revision: 1,
+  state: scan("resolving", 0, 0),
+  token: "token-a",
+})
+const duplicate = snapshot({
+  instance: "instance-a",
+  revision: 1,
+  state: scan("resolving", 0, 0),
+  token: "token-must-not-replace",
+})
+const partial = snapshot({
+  instance: "instance-a",
+  revision: 2,
+  state: scan("scanning", 3, 1),
+  sessions: [session],
+  token: "token-a",
+})
+const terminalReplacement = snapshot({
+  instance: "instance-b",
+  revision: 2,
+  state: scan("complete", 3, 1),
+  sessions: [session],
+  token: "token-b",
+})
+
+const settle = async () => {
+  for (let index = 0; index < 8; index += 1) await Promise.resolve()
+}
+
+class FakeScheduler {
+  tasks = []
+
+  schedule(callback, delayMs) {
+    const task = { callback, delayMs, active: true }
+    this.tasks.push(task)
+    return task
+  }
+
+  cancel(handle) {
+    handle.active = false
+  }
+
+  activeTasks() {
+    return this.tasks.filter(task => task.active)
+  }
+
+  runNext() {
+    const task = this.activeTasks()[0]
+    assert.ok(task, "expected a scheduled catalog poll")
+    task.active = false
+    task.callback()
+  }
+}
+
+try {
+  server = await createServer({
+    root: process.cwd(),
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  })
+  const { CatalogClient } = await server.ssrLoadModule("/src/api/client.ts")
+  const { CatalogPollController } = await server.ssrLoadModule("/src/hooks/catalogPolling.ts")
+  const { catalogEmptyStatePresentation } = await server.ssrLoadModule("/src/model/catalogPresentation.ts")
+  const { CatalogView } = await server.ssrLoadModule("/src/App.tsx")
+
+  let resolveFirst
+  const firstPending = new Promise(resolve => {
+    resolveFirst = resolve
+  })
+  const catalogQueue = [firstPending, duplicate, partial, terminalReplacement]
+  const requests = []
+  let activeRequests = 0
+  let maximumActiveRequests = 0
+  const capturedFetch = async (input, init = {}) => {
+    const request = { url: String(input), init }
+    requests.push(request)
+    if (init.method === "DELETE") return new Response(null, { status: 204 })
+
+    activeRequests += 1
+    maximumActiveRequests = Math.max(maximumActiveRequests, activeRequests)
+    try {
+      const next = catalogQueue.shift()
+      assert.ok(next, "unexpected catalog fetch")
+      const body = await next
+      if (init.signal?.aborted) throw new DOMException("Aborted", "AbortError")
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    } finally {
+      activeRequests -= 1
+    }
+  }
+
+  const client = new CatalogClient(capturedFetch)
+  const scheduler = new FakeScheduler()
+  const controller = new CatalogPollController(
+    signal => client.getCatalog(signal),
+    scheduler,
+  )
+  const observed = []
+  controller.subscribe(state => observed.push(state))
+  controller.start()
+  const concurrentRefresh = controller.refresh()
+  assert.equal(requests.length, 1)
+  assert.equal(maximumActiveRequests, 1)
+  resolveFirst(first)
+  await concurrentRefresh
+
+  const firstObserved = observed.find(state => state.snapshot?.revision === 1)?.snapshot
+  assert.ok(firstObserved)
+  assert.strictEqual(controller.getState().snapshot, firstObserved)
+  assert.equal(scheduler.activeTasks().length, 1)
+  assert.equal(scheduler.activeTasks()[0].delayMs, 500)
+
+  scheduler.runNext()
+  await settle()
+  assert.equal(controller.getState().snapshot?.revision, 2)
+  assert.equal(controller.getState().snapshot?.sessions.length, 1)
+  assert.equal(controller.getState().snapshot?.scan.state, "scanning")
+  assert.equal(scheduler.activeTasks().length, 1)
+  assert.equal(scheduler.activeTasks()[0].delayMs, 500)
+
+  scheduler.runNext()
+  await settle()
+  assert.equal(controller.getState().snapshot?.serverInstanceId, "instance-b")
+  assert.equal(controller.getState().snapshot?.revision, 2)
+  assert.equal(controller.getState().snapshot?.scan.state, "complete")
+  assert.equal(scheduler.activeTasks().length, 0)
+  assert.equal(maximumActiveRequests, 1)
+
+  await client.deleteSession(session.recordId)
+  const deleteRequest = requests.at(-1)
+  assert.equal(deleteRequest.url, "/api/v1/sessions/local-record-id")
+  assert.equal(deleteRequest.init.method, "DELETE")
+  assert.equal(deleteRequest.init.body, "{}")
+  const deleteHeaders = new Headers(deleteRequest.init.headers)
+  assert.deepEqual([...deleteHeaders.keys()].sort(), [
+    "content-type",
+    "x-codex-profiler-token",
+  ])
+  assert.equal(deleteHeaders.get("content-type"), "application/json")
+  assert.equal(deleteHeaders.get("x-codex-profiler-token"), "token-b")
+  assert.equal(deleteHeaders.get("origin"), null)
+  assert.ok(!String(deleteRequest.init.body).includes(session.displayTitle))
+  assert.ok(!deleteRequest.url.includes("11111111-2222-4333-8444-555555555555"))
+  assert.ok(!String(deleteRequest.init.body).includes("11111111-2222-4333-8444-555555555555"))
+  controller.stop()
+
+  let aborted = false
+  let lifecycleFetches = 0
+  const abortController = new CatalogPollController(signal => {
+    lifecycleFetches += 1
+    if (lifecycleFetches > 1) return Promise.resolve(terminalReplacement)
+    return new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        aborted = true
+        reject(new DOMException("Aborted", "AbortError"))
+      }, { once: true })
+    })
+  })
+  abortController.start()
+  abortController.stop()
+  abortController.start()
+  await settle()
+  assert.equal(aborted, true)
+  assert.equal(lifecycleFetches, 2)
+  assert.equal(abortController.getState().snapshot?.scan.state, "complete")
+  abortController.stop()
+
+  const emptyStates = [
+    "missing_directory",
+    "no_sessions",
+    "permission_denied",
+    "incompatible_format",
+  ]
+  const presentations = emptyStates.map(state =>
+    catalogEmptyStatePresentation(scan(state, 0, 0)),
+  )
+  assert.equal(new Set(presentations.map(value => value.heading)).size, 4)
+  assert.equal(new Set(presentations.map(value => value.action)).size, 4)
+
+  const viewProps = {
+    loading: false,
+    error: null,
+    selectedSession: null,
+    deleting: false,
+    onSelectSession: () => {},
+    onCancelDelete: () => {},
+    onConfirmDelete: async () => {},
+  }
+  const partialMarkup = renderToStaticMarkup(
+    React.createElement(CatalogView, { ...viewProps, snapshot: partial }),
+  )
+  assert.ok(partialMarkup.includes("/safe/codex-home"))
+  assert.ok(partialMarkup.includes("正在扫描 Session"))
+  assert.ok(partialMarkup.includes("扫描结果仍在更新"))
+  assert.ok(partialMarkup.includes(session.displayTitle))
+  assert.ok(partialMarkup.includes(session.shortId))
+
+  const emptySnapshot = snapshot({
+    instance: "instance-b",
+    revision: 3,
+    state: scan("missing_directory", 0, 0),
+    token: "token-b",
+  })
+  const emptyPresentation = catalogEmptyStatePresentation(emptySnapshot.scan)
+  const emptyMarkup = renderToStaticMarkup(
+    React.createElement(CatalogView, { ...viewProps, snapshot: emptySnapshot }),
+  )
+  assert.ok(emptyMarkup.includes(emptyPresentation.heading))
+  assert.ok(emptyMarkup.includes(emptyPresentation.action))
+} finally {
+  clearTimeout(deadline)
+  if (server) await server.close()
+}
+NODE
+    )
+}
+
 walking_skeleton() {
     local status validation_status delete_status
     umask 077
@@ -314,10 +573,13 @@ fi
 
 case "$1" in
     list)
-        printf '%s\n' "walking-skeleton"
+        printf '%s\n' "walking-skeleton" "frontend-behavior"
         ;;
     walking-skeleton)
         walking_skeleton
+        ;;
+    frontend-behavior)
+        frontend_behavior
         ;;
     *)
         exit 64

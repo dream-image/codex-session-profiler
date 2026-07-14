@@ -19,7 +19,7 @@ export function SessionCard({ session, onDelete }: SessionCardProps) {
         <p>短 ID：{session.shortId}</p>
         <p>创建时间：{formatDateTime(session.createdAt)}</p>
         <p>最近活动：{formatDateTime(session.updatedAt)}</p>
-        <p>{session.archived ? '已归档' : '活动中'}</p>
+        <p>已归档：{session.archived ? '是' : '否'}</p>
       </div>
       <button type="button" onClick={() => onDelete(session)}>
         删除记录
