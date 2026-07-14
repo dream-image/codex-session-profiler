@@ -1,3 +1,4 @@
+pub mod queries;
 pub mod writer;
 
 use thiserror::Error;

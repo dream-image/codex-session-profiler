@@ -157,3 +157,90 @@ fn from_storage_u64(value: i64) -> Result<u64, sqlx::Error> {
     u64::try_from(value)
         .map_err(|_| sqlx::Error::Protocol("invalid stored numeric value".to_owned()))
 }
+
+#[cfg(test)]
+mod tests {
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+    use sqlx::{Connection, SqliteConnection};
+    use tempfile::TempDir;
+    use uuid::Uuid;
+
+    use super::replay_session_catalog;
+
+    #[tokio::test]
+    async fn orders_unarchived_then_updated_desc() {
+        let root = TempDir::new().unwrap();
+        let database_path = root.path().join("catalog.sqlite3");
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&database_path)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Wal),
+        )
+        .await
+        .unwrap();
+        sqlx::migrate!().run(&mut connection).await.unwrap();
+        insert_fact(
+            &mut connection,
+            "aaaaaaaa-1111-4111-8111-111111111111",
+            300,
+            false,
+            None,
+        )
+        .await;
+        insert_fact(
+            &mut connection,
+            "aaaaaaaa-2222-4222-8222-222222222222",
+            200,
+            false,
+            None,
+        )
+        .await;
+        insert_fact(
+            &mut connection,
+            "bbbbbbbb-3333-4333-8333-333333333333",
+            400,
+            true,
+            Some("Archived"),
+        )
+        .await;
+
+        let sessions = replay_session_catalog(&mut connection, 7).await.unwrap();
+
+        assert_eq!(sessions.len(), 3);
+        assert_eq!(sessions[0].updated_at_ms, 300);
+        assert!(!sessions[0].archived);
+        assert_eq!(sessions[1].updated_at_ms, 200);
+        assert!(!sessions[1].archived);
+        assert_eq!(sessions[2].updated_at_ms, 400);
+        assert!(sessions[2].archived);
+        assert_eq!(sessions[0].short_id, "aaaaaaaa1111");
+        assert_eq!(sessions[1].short_id, "aaaaaaaa2222");
+        assert_eq!(sessions[2].short_id, "bbbbbbbb");
+        assert!(sessions[0].display_title.ends_with(&sessions[0].short_id));
+        assert!(sessions[1].display_title.ends_with(&sessions[1].short_id));
+    }
+
+    async fn insert_fact(
+        connection: &mut SqliteConnection,
+        source_session_id: &str,
+        occurred_at_ms: i64,
+        archived: bool,
+        explicit_title: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title) VALUES (?, ?, 1, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(format!("fact:{source_session_id}"))
+        .bind(Uuid::new_v4().to_string())
+        .bind(source_session_id)
+        .bind(occurred_at_ms)
+        .bind(occurred_at_ms)
+        .bind(occurred_at_ms)
+        .bind(archived)
+        .bind(explicit_title)
+        .execute(connection)
+        .await
+        .unwrap();
+    }
+}
