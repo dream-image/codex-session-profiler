@@ -39,12 +39,12 @@ pub async fn replay_session_catalog(
     connection: &mut SqliteConnection,
     revision: u64,
 ) -> Result<Vec<SessionRecord>, sqlx::Error> {
+    let mut transaction = connection.begin().await?;
     let facts = sqlx::query(
         "SELECT record_id, source_session_id, source_revision, occurred_at_ms, archived, explicit_title FROM normalized_events ORDER BY source_session_id, source_revision, observed_at_ms, idempotency_key",
     )
-    .fetch_all(&mut *connection)
+    .fetch_all(&mut *transaction)
     .await?;
-    let mut transaction = connection.begin().await?;
     sqlx::query("DELETE FROM session_catalog")
         .execute(&mut *transaction)
         .await?;
@@ -106,11 +106,43 @@ async fn apply_projection_values(
     .execute(&mut *connection)
     .await?;
 
+    refresh_catalog_identity(connection).await?;
+    Ok(())
+}
+
+pub(crate) async fn refresh_catalog_identity(
+    connection: &mut SqliteConnection,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE session_catalog AS catalog SET short_id = CASE WHEN (SELECT COUNT(*) FROM session_catalog AS collision WHERE substr(replace(collision.source_session_id, '-', ''), 1, 8) = substr(replace(catalog.source_session_id, '-', ''), 1, 8)) > 1 THEN substr(replace(catalog.source_session_id, '-', ''), 1, 12) ELSE substr(replace(catalog.source_session_id, '-', ''), 1, 8) END",
     )
-    .execute(connection)
+    .execute(&mut *connection)
     .await?;
+    refresh_fallback_titles(connection).await?;
+    Ok(())
+}
+
+async fn refresh_fallback_titles(connection: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT record_id, display_title, short_id FROM session_catalog WHERE explicit_title IS NULL",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    for row in rows {
+        let record_id: String = row.try_get("record_id")?;
+        let display_title: String = row.try_get("display_title")?;
+        let short_id: String = row.try_get("short_id")?;
+        let prefix = display_title
+            .rsplit_once(" · ")
+            .map(|(prefix, _)| prefix)
+            .ok_or_else(|| sqlx::Error::Protocol("invalid fallback title".to_owned()))?;
+        let display_title = format!("{prefix} · {short_id}");
+        sqlx::query("UPDATE session_catalog SET display_title = ? WHERE record_id = ?")
+            .bind(display_title)
+            .bind(record_id)
+            .execute(&mut *connection)
+            .await?;
+    }
     Ok(())
 }
 

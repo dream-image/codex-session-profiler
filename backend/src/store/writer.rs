@@ -14,7 +14,7 @@ use crate::domain::normalized_event::{
     EventKind, NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, SourceKind,
 };
 use crate::domain::session::{RecordId, ScanGeneration, ScanProgress, ScanReason, ScanState};
-use crate::projection::session_catalog::apply_normalized_event;
+use crate::projection::session_catalog::{apply_normalized_event, refresh_catalog_identity};
 use crate::store::{CommitAck, StoreCommand, StoreError, StoreHandle, StoreReply};
 
 #[doc(hidden)]
@@ -355,6 +355,9 @@ async fn delete_one(
     sqlx::query("DELETE FROM normalized_events WHERE source_session_id = ?")
         .bind(source_session_id)
         .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    refresh_catalog_identity(&mut transaction)
         .await
         .map_err(store_database_error)?;
     let revision = state

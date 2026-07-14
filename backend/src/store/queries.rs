@@ -1,10 +1,14 @@
 use std::path::Path;
 use std::time::Duration;
 
-use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Row, SqlitePool};
+use uuid::Uuid;
 
-use crate::domain::session::{IgnoredSessionRecord, ScanState, SessionRecord};
+use crate::domain::session::{
+    IgnoredId, IgnoredSessionRecord, RecordId, ScanGeneration, ScanProgress, ScanState,
+    SessionRecord,
+};
 use crate::store::{StoreError, StoreReply};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -38,9 +42,153 @@ impl CatalogQuery {
     }
 
     pub async fn catalog_snapshot(&self) -> StoreReply<CatalogDbSnapshot> {
-        let _ = &self.pool;
-        Err(StoreError::Database)
+        let mut transaction = self.pool.begin().await.map_err(store_database_error)?;
+        let state = sqlx::query(
+            "SELECT revision, scan_state, scan_generation, scan_examined, scan_discovered FROM app_state WHERE singleton_id = 1",
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+        let revision = from_storage_u64(state.try_get("revision").map_err(store_database_error)?)?;
+        let generation = ScanGeneration(from_storage_u64(
+            state
+                .try_get("scan_generation")
+                .map_err(store_database_error)?,
+        )?);
+        let progress = ScanProgress {
+            examined: from_storage_u64(
+                state
+                    .try_get("scan_examined")
+                    .map_err(store_database_error)?,
+            )?,
+            discovered: from_storage_u64(
+                state
+                    .try_get("scan_discovered")
+                    .map_err(store_database_error)?,
+            )?,
+        };
+        let scan = decode_scan_state(
+            state
+                .try_get::<String, _>("scan_state")
+                .map_err(store_database_error)?,
+            generation,
+            progress,
+        )?;
+
+        let session_rows = sqlx::query(
+            "SELECT record_id, short_id, display_title, explicit_title IS NOT NULL AS has_explicit_title, created_at_ms, updated_at_ms, archived FROM session_catalog ORDER BY archived ASC, updated_at_ms DESC, record_id ASC",
+        )
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+        let sessions = session_rows
+            .into_iter()
+            .map(|row| {
+                Ok(SessionRecord {
+                    record_id: parse_record_id(
+                        row.try_get("record_id").map_err(store_database_error)?,
+                    )?,
+                    short_id: row.try_get("short_id").map_err(store_database_error)?,
+                    display_title: row.try_get("display_title").map_err(store_database_error)?,
+                    has_explicit_title: row
+                        .try_get("has_explicit_title")
+                        .map_err(store_database_error)?,
+                    created_at_ms: row.try_get("created_at_ms").map_err(store_database_error)?,
+                    updated_at_ms: row.try_get("updated_at_ms").map_err(store_database_error)?,
+                    archived: row.try_get("archived").map_err(store_database_error)?,
+                })
+            })
+            .collect::<StoreReply<Vec<_>>>()?;
+
+        let ignored_rows = sqlx::query(
+            "SELECT ignored_id, short_id, ignored_at_ms FROM ignored_sessions ORDER BY ignored_at_ms DESC, ignored_id ASC",
+        )
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+        let ignored = ignored_rows
+            .into_iter()
+            .map(|row| {
+                Ok(IgnoredSessionRecord {
+                    ignored_id: parse_ignored_id(
+                        row.try_get("ignored_id").map_err(store_database_error)?,
+                    )?,
+                    short_id: row.try_get("short_id").map_err(store_database_error)?,
+                    ignored_at_ms: row.try_get("ignored_at_ms").map_err(store_database_error)?,
+                })
+            })
+            .collect::<StoreReply<Vec<_>>>()?;
+
+        transaction.commit().await.map_err(store_database_error)?;
+        Ok(CatalogDbSnapshot {
+            revision,
+            scan,
+            sessions,
+            ignored,
+        })
     }
+}
+
+fn decode_scan_state(
+    state: String,
+    generation: ScanGeneration,
+    progress: ScanProgress,
+) -> StoreReply<ScanState> {
+    match state.as_str() {
+        "resolving" => Ok(ScanState::Resolving {
+            generation,
+            progress,
+        }),
+        "enumerating" => Ok(ScanState::Enumerating {
+            generation,
+            progress,
+        }),
+        "scanning" => Ok(ScanState::Scanning {
+            generation,
+            progress,
+        }),
+        "complete" => Ok(ScanState::Complete {
+            generation,
+            progress,
+        }),
+        "missing_directory" => Ok(ScanState::MissingDirectory {
+            generation,
+            progress,
+        }),
+        "no_sessions" => Ok(ScanState::NoSessions {
+            generation,
+            progress,
+        }),
+        "permission_denied" => Ok(ScanState::PermissionDenied {
+            generation,
+            progress,
+        }),
+        "incompatible_format" => Ok(ScanState::IncompatibleFormat {
+            generation,
+            progress,
+        }),
+        _ => Err(StoreError::Database),
+    }
+}
+
+fn parse_record_id(value: String) -> StoreReply<RecordId> {
+    Uuid::parse_str(&value)
+        .map(RecordId)
+        .map_err(|_| StoreError::Database)
+}
+
+fn parse_ignored_id(value: String) -> StoreReply<IgnoredId> {
+    Uuid::parse_str(&value)
+        .map(IgnoredId)
+        .map_err(|_| StoreError::Database)
+}
+
+fn from_storage_u64(value: i64) -> StoreReply<u64> {
+    u64::try_from(value).map_err(|_| StoreError::Database)
+}
+
+fn store_database_error(_: sqlx::Error) -> StoreError {
+    StoreError::Database
 }
 
 #[cfg(test)]
