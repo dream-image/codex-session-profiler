@@ -1,0 +1,1 @@
+{"content":"Apple documents user-specific app-managed data under Library/Application Support in an app-specific subdirectory. dirs 6.0.0 resolves that base on macOS; joining Codex Session Profiler gives the locked path.","source":"web","provider":"websearch","confidence":"MEDIUM","fetched_at":"2026-07-14T07:20:29.180Z","ttl":86400000,"kind":"web"}
