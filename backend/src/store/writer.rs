@@ -220,8 +220,13 @@ async fn ingest(
         .and_then(|value| Uuid::parse_str(value).ok())
         .map(RecordId)
         .unwrap_or_else(|| RecordId(Uuid::new_v4()));
+    let safe_payload = serde_json::json!({
+        "archived": event_v1.archived,
+        "safeTitle": event_v1.safe_title.as_ref().map(|title| title.as_str()),
+    })
+    .to_string();
     let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title) VALUES ('codex_desktop:' || ? || ':session_observed:' || CAST(? AS TEXT), ?, ?, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload) VALUES ('codex_desktop:' || ? || ':session_observed:' || CAST(? AS TEXT), ?, ?, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(event_v1.source_session_id)
     .bind(source_revision)
@@ -233,6 +238,7 @@ async fn ingest(
     .bind(event_v1.observed_at_ms)
     .bind(event_v1.archived)
     .bind(event_v1.safe_title.as_ref().map(|title| title.as_str()))
+    .bind(safe_payload)
     .execute(&mut *transaction)
     .await
     .map_err(store_database_error)?

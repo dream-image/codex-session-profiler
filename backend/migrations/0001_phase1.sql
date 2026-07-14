@@ -10,6 +10,7 @@ CREATE TABLE normalized_events (
     observed_at_ms INTEGER NOT NULL,
     archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
     explicit_title TEXT,
+    safe_payload TEXT NOT NULL,
     UNIQUE (source_kind, source_session_id, event_kind, source_revision)
 );
 

@@ -261,7 +261,7 @@ mod tests {
         explicit_title: Option<&str>,
     ) {
         sqlx::query(
-            "INSERT INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title) VALUES (?, ?, 1, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload) VALUES (?, ?, 1, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?, '{}')",
         )
         .bind(format!("fact:{source_session_id}"))
         .bind(Uuid::new_v4().to_string())
