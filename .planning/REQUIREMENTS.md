@@ -15,11 +15,11 @@
 
 ### Analysis
 
-- [ ] **ANLY-01**: 用户可以看到事件被自动划分为思考、API 请求、工具调用、等待和输出五类阶段
-- [ ] **ANLY-02**: 用户可以分辨每段耗时是实测、推导、估算还是未知
-- [ ] **ANLY-03**: 用户看到的阶段汇总采用互斥墙钟时间，重叠事件不会造成重复计时
-- [ ] **ANLY-04**: 用户看到的 session 耗时只累计活动 turn，不包含两次提问之间的空闲时间
-- [ ] **ANLY-05**: 用户可以定位耗时最长的阶段、API 请求、工具调用和未知区间
+- [x] **ANLY-01**: 用户可以看到事件被自动划分为思考、API 请求、工具调用、等待和输出五类阶段
+- [x] **ANLY-02**: 用户可以分辨每段耗时是实测、推导、估算还是未知
+- [x] **ANLY-03**: 用户看到的阶段汇总采用互斥墙钟时间，重叠事件不会造成重复计时
+- [x] **ANLY-04**: 用户看到的 session 耗时只累计活动 turn，不包含两次提问之间的空闲时间
+- [x] **ANLY-05**: 用户可以定位耗时最长的阶段、API 请求、工具调用和未知区间
 - [x] **ANLY-06**: 数据延迟、缺失、重建、未知 schema、时钟异常或来源离线时，用户会看到明确警告
 
 ### Live Dashboard
@@ -28,7 +28,7 @@
 - [ ] **LIVE-02**: 用户可以通过实时更新时间线观察当前 turn 的阶段片段
 - [ ] **LIVE-03**: 用户可以缩放时间线、暂停或恢复自动跟随，并选择查看某个时间范围
 - [ ] **LIVE-04**: 用户可以查看片段类型、起止时间、耗时、状态、证据等级和数据来源
-- [ ] **LIVE-05**: 用户可以查看 session 与 turn 的阶段耗时、占比和瓶颈汇总
+- [x] **LIVE-05**: 用户可以查看 session 与 turn 的阶段耗时、占比和瓶颈汇总
 
 ### History
 
@@ -75,17 +75,17 @@
 | SRC-03 | Phase 3 | Complete |
 | SRC-04 | Phase 2 | Complete |
 | SRC-05 | Phase 3 | Complete |
-| ANLY-01 | Phase 4 | Pending |
-| ANLY-02 | Phase 4 | Pending |
-| ANLY-03 | Phase 4 | Pending |
-| ANLY-04 | Phase 4 | Pending |
-| ANLY-05 | Phase 4 | Pending |
+| ANLY-01 | Phase 4 | Complete |
+| ANLY-02 | Phase 4 | Complete |
+| ANLY-03 | Phase 4 | Complete |
+| ANLY-04 | Phase 4 | Complete |
+| ANLY-05 | Phase 4 | Complete |
 | ANLY-06 | Phase 2 | Complete |
 | LIVE-01 | Phase 2 | Complete |
 | LIVE-02 | Phase 5 | Pending |
 | LIVE-03 | Phase 5 | Pending |
 | LIVE-04 | Phase 5 | Pending |
-| LIVE-05 | Phase 4 | Pending |
+| LIVE-05 | Phase 4 | Complete |
 | HIST-01 | Phase 5 | Pending |
 | HIST-02 | Phase 2 | Complete |
 | HIST-03 | Phase 1 | Complete |
@@ -100,4 +100,4 @@
 
 ---
 *Requirements defined: 2026-07-14*
-*Last updated: 2026-07-15 after Phase 3 completion*
+*Last updated: 2026-07-15 after Phase 4 completion*

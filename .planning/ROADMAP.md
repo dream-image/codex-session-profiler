@@ -23,7 +23,7 @@
 - [x] **Phase 1: 安全 Session 目录** - 交付首个可运行切片，并固定长期隐私、事件、存储、投影和 API 边界 (completed 2026-07-14)
 - [x] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力 (completed 2026-07-15)
 - [x] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据 (completed 2026-07-15)
-- [ ] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总
+- [x] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总 (completed 2026-07-15)
 - [ ] **Phase 5: 交互时间线与历史回看** - 完成实时与历史 session 的完整分析主路径
 
 ## Phase Details
@@ -183,15 +183,15 @@ Plans:
   3. session 汇总只累计各个活动 turn，不会把两次用户提问之间的空闲算入执行耗时。
   4. 用户可以查看 session 与 turn 的阶段耗时和占比，并定位最慢阶段、API 请求、工具调用及未知区间。
 
-**Plans**: 0/4 plans executed
+**Plans**: 4/4 plans executed
 **UI hint**: yes
 
 Plans:
 
-- [ ] 04-01-PLAN.md — 五阶段 projection 与互斥区间引擎
-- [ ] 04-02-PLAN.md — session analysis API 与跨 session 隔离
-- [ ] 04-03-PLAN.md — 选中 Session 分析面板
-- [ ] 04-04-PLAN.md — Phase 4 全量验证与追踪闭环
+- [x] 04-01-PLAN.md — 五阶段 projection 与互斥区间引擎
+- [x] 04-02-PLAN.md — session analysis API 与跨 session 隔离
+- [x] 04-03-PLAN.md — 选中 Session 分析面板
+- [x] 04-04-PLAN.md — Phase 4 全量验证与追踪闭环
 
 ### Phase 5: 交互时间线与历史回看
 
