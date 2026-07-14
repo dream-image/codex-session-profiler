@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+EXPECTED_MISSING_PHASE1_ROUTE="EXPECTED_MISSING_PHASE1_ROUTE"
+SOURCE_SESSION_ID="11111111-2222-4333-8444-555555555555"
+EXPLICIT_TITLE="Synthetic explicit profiler title"
+PROMPT_CANARY="PROMPT_CANARY_DO_NOT_PERSIST_7f3c"
+
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+repo_root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
+
+cleanup() {
+    if [[ -n "${app_pid:-}" ]]; then
+        if kill -0 "$app_pid" 2>/dev/null; then
+            kill "$app_pid" 2>/dev/null || true
+        fi
+        wait "$app_pid" 2>/dev/null || true
+    fi
+    if [[ -n "${temp_root:-}" ]]; then
+        rm -rf -- "$temp_root"
+    fi
+}
+
+process_is_running() {
+    local state
+    state="$(ps -p "$app_pid" -o stat= 2>/dev/null || true)"
+    [[ -n "$state" && "${state:0:1}" != "Z" ]]
+}
+
+emit_missing_route() {
+    printf '%s\n' "$EXPECTED_MISSING_PHASE1_ROUTE" >&2
+    return 1
+}
+
+fetch_catalog() {
+    node -e '
+const fs = require("node:fs")
+const [baseUrl, output] = process.argv.slice(1)
+fetch(`${baseUrl}/api/v1/catalog`)
+  .then(async response => {
+    if (response.status === 404) process.exit(42)
+    if (!response.ok) process.exit(43)
+    fs.writeFileSync(output, await response.text(), { mode: 0o600 })
+  })
+  .catch(() => process.exit(44))
+' "$base_url" "$catalog_json"
+}
+
+validate_projected_catalog() {
+    node -e '
+const fs = require("node:fs")
+const [catalogPath, contractPath, sourceId, promptCanary, explicitTitle, codexHome] = process.argv.slice(1)
+const raw = fs.readFileSync(catalogPath, "utf8")
+if (raw.includes(sourceId) || raw.includes(promptCanary)) process.exit(60)
+const catalog = JSON.parse(raw)
+const expectedKeys = ["ignored", "mutationToken", "resolvedCodexHome", "revision", "scan", "serverInstanceId", "sessions"].sort()
+if (Object.keys(catalog).sort().join("\n") !== expectedKeys.join("\n")) process.exit(61)
+if (!Array.isArray(catalog.sessions) || catalog.sessions.length === 0) process.exit(45)
+if (catalog.sessions.length !== 1 || !Array.isArray(catalog.ignored) || catalog.ignored.length !== 0) process.exit(62)
+const session = catalog.sessions[0]
+const expectedSessionKeys = ["archived", "createdAt", "displayTitle", "hasExplicitTitle", "recordId", "shortId", "updatedAt"].sort()
+if (Object.keys(session).sort().join("\n") !== expectedSessionKeys.join("\n")) process.exit(63)
+if (session.displayTitle !== explicitTitle || session.hasExplicitTitle !== true || session.archived !== false) process.exit(64)
+if (session.recordId === sourceId || session.shortId === sourceId) process.exit(65)
+if (catalog.resolvedCodexHome !== codexHome || !catalog.serverInstanceId || !catalog.mutationToken) process.exit(66)
+if (!Number.isSafeInteger(catalog.revision) || catalog.revision <= 0) process.exit(67)
+fs.writeFileSync(contractPath, JSON.stringify({ recordId: session.recordId, mutationToken: catalog.mutationToken, revision: catalog.revision }), { mode: 0o600 })
+' "$catalog_json" "$contract_json" "$SOURCE_SESSION_ID" "$PROMPT_CANARY" "$EXPLICIT_TITLE" "$codex_home"
+}
+
+assert_static_ui() {
+    node -e '
+const [baseUrl] = process.argv.slice(1)
+fetch(`${baseUrl}/`)
+  .then(async response => {
+    if (!response.ok) process.exit(50)
+    const body = await response.text()
+    if (!body.includes("id=\"root\"") || !body.includes("Codex Session Profiler")) process.exit(51)
+  })
+  .catch(() => process.exit(52))
+' "$base_url"
+}
+
+delete_session() {
+    node -e '
+const fs = require("node:fs")
+const http = require("node:http")
+const [baseUrl, contractPath, responsePath, sourceId, promptCanary] = process.argv.slice(1)
+const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"))
+const base = new URL(baseUrl)
+const path = `/api/v1/sessions/${encodeURIComponent(contract.recordId)}`
+const request = http.request({
+  hostname: base.hostname,
+  port: base.port,
+  path,
+  method: "DELETE",
+  headers: {
+    Host: base.host,
+    Origin: base.origin,
+    "X-Codex-Profiler-Token": contract.mutationToken,
+    "Content-Type": "application/json",
+    "Content-Length": "2"
+  }
+}, response => {
+  const chunks = []
+  response.on("data", chunk => chunks.push(chunk))
+  response.on("end", () => {
+    if (response.statusCode < 200 || response.statusCode >= 300) process.exit(53)
+    const body = Buffer.concat(chunks)
+    if (body.includes(sourceId) || body.includes(promptCanary)) process.exit(54)
+    fs.writeFileSync(responsePath, body, { mode: 0o600 })
+  })
+})
+request.on("error", () => process.exit(55))
+request.end("{}")
+' "$base_url" "$contract_json" "$delete_response" "$SOURCE_SESSION_ID" "$PROMPT_CANARY"
+}
+
+validate_deleted_catalog() {
+    node -e '
+const fs = require("node:fs")
+const [catalogPath, contractPath, sourceId, promptCanary] = process.argv.slice(1)
+const raw = fs.readFileSync(catalogPath, "utf8")
+if (raw.includes(sourceId) || raw.includes(promptCanary)) process.exit(70)
+const catalog = JSON.parse(raw)
+const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"))
+if (!Array.isArray(catalog.sessions) || !Array.isArray(catalog.ignored)) process.exit(71)
+if (catalog.revision <= contract.revision || catalog.sessions.length !== 0 || catalog.ignored.length !== 1) process.exit(45)
+const ignored = catalog.ignored[0]
+const expectedIgnoredKeys = ["ignoredAt", "ignoredId", "shortId"].sort()
+if (Object.keys(ignored).sort().join("\n") !== expectedIgnoredKeys.join("\n")) process.exit(72)
+' "$catalog_json" "$contract_json" "$SOURCE_SESSION_ID" "$PROMPT_CANARY"
+}
+
+find_sqlite_database() {
+    node -e '
+const fs = require("node:fs")
+const path = require("node:path")
+const [root, output] = process.argv.slice(1)
+const databases = []
+const walk = directory => {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const candidate = path.join(directory, entry.name)
+    if (entry.isDirectory()) walk(candidate)
+    if (entry.isFile()) {
+      const descriptor = fs.openSync(candidate, "r")
+      const header = Buffer.alloc(16)
+      const read = fs.readSync(descriptor, header, 0, header.length, 0)
+      fs.closeSync(descriptor)
+      if (read === 16 && header.equals(Buffer.from("SQLite format 3\0"))) databases.push(candidate)
+    }
+  }
+}
+walk(root)
+if (databases.length !== 1) process.exit(80)
+fs.writeFileSync(output, databases[0], { mode: 0o600 })
+' "$data_dir" "$database_path_file"
+}
+
+walking_skeleton() {
+    local status validation_status fetch_status delete_status
+    umask 077
+    app_pid=""
+    temp_root="$(mktemp -d "${TMPDIR:-/tmp}/codex-profiler-smoke.XXXXXX")"
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' HUP TERM
+
+    codex_home="$temp_root/codex-home"
+    data_dir="$temp_root/data"
+    source_before="$temp_root/source-before"
+    app_log="$temp_root/app.log"
+    catalog_json="$temp_root/catalog.json"
+    contract_json="$temp_root/contract.json"
+    delete_response="$temp_root/delete-response"
+    database_path_file="$temp_root/database-path"
+    mkdir -p "$codex_home/sessions/2026/07/14" "$data_dir"
+
+    printf '%s\n' "{\"id\":\"$SOURCE_SESSION_ID\",\"thread_name\":\"$EXPLICIT_TITLE\",\"updated_at\":\"2026-07-14T12:00:01.000Z\"}" > "$codex_home/session_index.jsonl"
+    printf '%s\n' \
+        "{\"timestamp\":\"2026-07-14T12:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"$SOURCE_SESSION_ID\",\"timestamp\":\"2026-07-14T12:00:00.000Z\",\"originator\":\"codex_cli_rs\",\"cli_version\":\"0.144.2\"}}" \
+        "{\"timestamp\":\"2026-07-14T12:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"$PROMPT_CANARY\"}}" \
+        > "$codex_home/sessions/2026/07/14/rollout-2026-07-14T12-00-00-$SOURCE_SESSION_ID.jsonl"
+    cp -pR "$codex_home" "$source_before"
+
+    cargo build --quiet --manifest-path "$repo_root/backend/Cargo.toml"
+    backend_binary="$repo_root/backend/target/debug/backend"
+    port="$(node -e 'const net = require("node:net"); const server = net.createServer(); server.listen(0, "127.0.0.1", () => { process.stdout.write(String(server.address().port)); server.close() })')"
+    base_url="http://127.0.0.1:$port"
+    backend_command=("$backend_binary")
+    CODEX_HOME="$codex_home" \
+    CODEX_PROFILER_DATA_DIR="$data_dir" \
+    CODEX_PROFILER_PORT="$port" \
+    CODEX_PROFILER_NO_BROWSER=1 \
+        "${backend_command[@]}" > "$app_log" 2>&1 &
+    app_pid=$!
+    deadline=$((SECONDS + 15))
+
+    while ((SECONDS < deadline)); do
+        if ! process_is_running; then
+            if wait "$app_pid"; then status=0; else status=$?; fi
+            app_pid=""
+            if ((status == 0)); then
+                emit_missing_route
+            fi
+            printf '%s\n' "BACKEND_PROCESS_FAILED" >&2
+            return 1
+        fi
+        if fetch_catalog; then
+            if validate_projected_catalog; then
+                break
+            else
+                validation_status=$?
+                if ((validation_status != 45)); then
+                    printf '%s\n' "SMOKE_CONTRACT_FAILED" >&2
+                    return 1
+                fi
+            fi
+        else
+            fetch_status=$?
+            if ((fetch_status == 42)); then
+                emit_missing_route
+            fi
+        fi
+        sleep 0.05
+    done
+
+    if ((SECONDS >= deadline)); then
+        printf '%s\n' "SMOKE_DEADLINE_EXCEEDED" >&2
+        return 1
+    fi
+
+    if ! assert_static_ui; then
+        printf '%s\n' "STATIC_UI_CONTRACT_FAILED" >&2
+        return 1
+    fi
+    if ! delete_session; then
+        printf '%s\n' "DELETE_CONTRACT_FAILED" >&2
+        return 1
+    fi
+
+    while ((SECONDS < deadline)); do
+        if fetch_catalog; then
+            if validate_deleted_catalog; then
+                break
+            else
+                delete_status=$?
+                if ((delete_status != 45)); then
+                    printf '%s\n' "DELETE_SNAPSHOT_FAILED" >&2
+                    return 1
+                fi
+            fi
+        else
+            printf '%s\n' "DELETE_SNAPSHOT_FAILED" >&2
+            return 1
+        fi
+        sleep 0.05
+    done
+
+    if ((SECONDS >= deadline)); then
+        printf '%s\n' "SMOKE_DEADLINE_EXCEEDED" >&2
+        return 1
+    fi
+
+    if ! find_sqlite_database; then
+        printf '%s\n' "SQLITE_CONTRACT_FAILED" >&2
+        return 1
+    fi
+    database_path="$(<"$database_path_file")"
+    database_counts="$(sqlite3 "$database_path" 'SELECT (SELECT COUNT(*) FROM normalized_events), (SELECT COUNT(*) FROM session_catalog), (SELECT COUNT(*) FROM ignored_sessions);')"
+    if [[ "$database_counts" != "0|0|1" ]]; then
+        printf '%s\n' "SQLITE_CONTRACT_FAILED" >&2
+        return 1
+    fi
+    if ! diff -qr "$source_before" "$codex_home" >/dev/null; then
+        printf '%s\n' "SOURCE_MUTATED" >&2
+        return 1
+    fi
+    if grep -Fq "$SOURCE_SESSION_ID" "$app_log" || \
+       grep -Fq "$EXPLICIT_TITLE" "$app_log" || \
+       grep -Fq "$PROMPT_CANARY" "$app_log"; then
+        printf '%s\n' "DIAGNOSTIC_PRIVACY_FAILED" >&2
+        return 1
+    fi
+}
+
+if (($# != 1)); then
+    exit 64
+fi
+
+case "$1" in
+    list)
+        printf '%s\n' "walking-skeleton"
+        ;;
+    walking-skeleton)
+        walking_skeleton
+        ;;
+    *)
+        exit 64
+        ;;
+esac
