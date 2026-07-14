@@ -25,14 +25,14 @@
 ### Live Dashboard
 
 - [x] **LIVE-01**: 用户可以在多个 session 中选择目标，并看到 collecting、active、idle、completed、partial 或 offline 状态
-- [ ] **LIVE-02**: 用户可以通过实时更新时间线观察当前 turn 的阶段片段
-- [ ] **LIVE-03**: 用户可以缩放时间线、暂停或恢复自动跟随，并选择查看某个时间范围
-- [ ] **LIVE-04**: 用户可以查看片段类型、起止时间、耗时、状态、证据等级和数据来源
+- [x] **LIVE-02**: 用户可以通过实时更新时间线观察当前 turn 的阶段片段
+- [x] **LIVE-03**: 用户可以缩放时间线、暂停或恢复自动跟随，并选择查看某个时间范围
+- [x] **LIVE-04**: 用户可以查看片段类型、起止时间、耗时、状态、证据等级和数据来源
 - [x] **LIVE-05**: 用户可以查看 session 与 turn 的阶段耗时、占比和瓶颈汇总
 
 ### History
 
-- [ ] **HIST-01**: 用户可以浏览本地历史 session，并重新打开完整的时间线与汇总
+- [x] **HIST-01**: 用户可以浏览本地历史 session，并重新打开完整的时间线与汇总
 - [x] **HIST-02**: 应用重启后可以恢复采集进度，历史与实时事件不会重复
 - [x] **HIST-03**: 用户可以删除单个 session 的分析记录或清空全部分析记录
 
@@ -82,11 +82,11 @@
 | ANLY-05 | Phase 4 | Complete |
 | ANLY-06 | Phase 2 | Complete |
 | LIVE-01 | Phase 2 | Complete |
-| LIVE-02 | Phase 5 | Pending |
-| LIVE-03 | Phase 5 | Pending |
-| LIVE-04 | Phase 5 | Pending |
+| LIVE-02 | Phase 5 | Complete |
+| LIVE-03 | Phase 5 | Complete |
+| LIVE-04 | Phase 5 | Complete |
 | LIVE-05 | Phase 4 | Complete |
-| HIST-01 | Phase 5 | Pending |
+| HIST-01 | Phase 5 | Complete |
 | HIST-02 | Phase 2 | Complete |
 | HIST-03 | Phase 1 | Complete |
 | PRIV-01 | Phase 1 | Complete |
@@ -100,4 +100,4 @@
 
 ---
 *Requirements defined: 2026-07-14*
-*Last updated: 2026-07-15 after Phase 4 completion*
+*Last updated: 2026-07-15 after Phase 5 completion*

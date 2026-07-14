@@ -24,7 +24,7 @@
 - [x] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力 (completed 2026-07-15)
 - [x] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据 (completed 2026-07-15)
 - [x] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总 (completed 2026-07-15)
-- [ ] **Phase 5: 交互时间线与历史回看** - 完成实时与历史 session 的完整分析主路径
+- [x] **Phase 5: 交互时间线与历史回看** - 完成实时与历史 session 的完整分析主路径 (completed 2026-07-15)
 
 ## Phase Details
 
@@ -207,14 +207,14 @@ Plans:
   3. 用户选择片段后可以查看类型、起止时间、耗时、状态、证据等级和数据来源。
   4. 用户可以从历史列表重新打开 session，并看到与其完成时一致的完整时间线和阶段汇总。
 
-**Plans**: 0/3 plans executed
+**Plans**: 3/3 plans executed
 **UI hint**: yes
 
 Plans:
 
-- [ ] 05-01-PLAN.md — 历史分析 API 与时间线字段
-- [ ] 05-02-PLAN.md — 交互时间线、跟随、暂停与缩放
-- [ ] 05-03-PLAN.md — 全量验证与 v1 需求审计
+- [x] 05-01-PLAN.md — 历史分析 API 与时间线字段
+- [x] 05-02-PLAN.md — 交互时间线、跟随、暂停与缩放
+- [x] 05-03-PLAN.md — 全量验证与 v1 需求审计
 
 ## Progress
 
@@ -225,6 +225,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. 安全 Session 目录 | 13/13 | Complete    | 2026-07-14 |
 | 2. 实时 Rollout 与来源健康 | 10/10 | Complete   | 2026-07-15 |
-| 3. OTLP 精确增强 | 0/TBD | Not started | - |
-| 4. 可信五阶段分析 | 0/TBD | Not started | - |
-| 5. 交互时间线与历史回看 | 0/TBD | Not started | - |
+| 3. OTLP 精确增强 | 4/4 | Complete | 2026-07-15 |
+| 4. 可信五阶段分析 | 4/4 | Complete | 2026-07-15 |
+| 5. 交互时间线与历史回看 | 3/3 | Complete | 2026-07-15 |
