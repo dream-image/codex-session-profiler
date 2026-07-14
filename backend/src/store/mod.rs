@@ -6,6 +6,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::domain::normalized_event::NormalizedEvent;
 use crate::domain::session::{IgnoredId, RecordId, ScanGeneration, ScanReason, ScanState};
+use crate::source::rollout_contract::RolloutCursor;
 
 pub type StoreReply<T> = Result<T, StoreError>;
 
@@ -85,6 +86,12 @@ pub enum StoreCommand {
         event: NormalizedEvent,
         reply: oneshot::Sender<StoreReply<CommitAck>>,
     },
+    IngestRollout {
+        generation: ScanGeneration,
+        event: NormalizedEvent,
+        cursor: RolloutCursor,
+        reply: oneshot::Sender<StoreReply<CommitAck>>,
+    },
     UpdateScanProgress {
         generation: ScanGeneration,
         state: ScanState,
@@ -130,6 +137,23 @@ impl StoreHandle {
         self.send(StoreCommand::Ingest {
             generation,
             event,
+            reply,
+        })
+        .await?;
+        response.await.map_err(|_| StoreError::WriterStopped)?
+    }
+
+    pub async fn ingest_rollout(
+        &self,
+        generation: ScanGeneration,
+        event: NormalizedEvent,
+        cursor: RolloutCursor,
+    ) -> StoreReply<CommitAck> {
+        let (reply, response) = oneshot::channel();
+        self.send(StoreCommand::IngestRollout {
+            generation,
+            event,
+            cursor,
             reply,
         })
         .await?;

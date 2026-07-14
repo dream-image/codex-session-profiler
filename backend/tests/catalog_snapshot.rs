@@ -44,6 +44,7 @@ async fn terminal_commit_interleaving() {
         &database_path,
         WriterOptions {
             pre_commit_barrier: barrier,
+            fault: None,
         },
     )
     .await
@@ -432,10 +433,16 @@ fn observed_event(source_id: &str, source_revision: u64, title: &str) -> Normali
         source_kind: SourceKind::CodexDesktop,
         event_kind: EventKind::SessionObserved,
         source_session_id: SourceSessionId::parse(source_id).unwrap(),
-        source_revision,
+        source_revision: format!("o1:{source_revision}"),
         occurred_at_ms: 1_720_958_400_000 + source_revision as i64,
         observed_at_ms: 1_720_958_400_100 + source_revision as i64,
         archived: false,
         safe_title: SafeTitle::from_session_index_thread_name(title),
+        lifecycle_id: None,
+        turn_id: None,
+        item_id: None,
+        item_kind: None,
+        status: None,
+        tool_kind: None,
     })
 }

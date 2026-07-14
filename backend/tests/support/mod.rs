@@ -30,11 +30,17 @@ pub fn rollout_event(source_revision: u64) -> NormalizedEvent {
         source_kind: SourceKind::CodexDesktop,
         event_kind: EventKind::SessionObserved,
         source_session_id: SourceSessionId::parse(SOURCE_SESSION_ID).unwrap(),
-        source_revision,
+        source_revision: format!("o1:{source_revision}"),
         occurred_at_ms: 1_720_958_400_000 + source_revision as i64,
         observed_at_ms: 1_720_958_400_100 + source_revision as i64,
         archived: false,
         safe_title: None,
+        lifecycle_id: None,
+        turn_id: None,
+        item_id: None,
+        item_kind: None,
+        status: None,
+        tool_kind: None,
     })
 }
 
@@ -81,7 +87,7 @@ impl RolloutEventSource for FakeRolloutTailer {
 
 #[derive(Default)]
 pub struct FakeRolloutCommitSink {
-    committed: BTreeSet<(String, u64)>,
+    committed: BTreeSet<(String, String)>,
     receipts: Vec<CommitReceipt>,
 }
 

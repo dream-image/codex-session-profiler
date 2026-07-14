@@ -338,7 +338,7 @@ fn read_rollout_lines<R: BufRead>(
         else {
             continue;
         };
-        let source_revision = u64::try_from(occurred_at_ms).unwrap_or_default();
+        let source_revision = format!("l1:{}", occurred_at_ms.max(1));
         return Ok(Some(NormalizedEvent::V1(NormalizedEventV1 {
             schema_version: NORMALIZED_EVENT_SCHEMA_V1,
             source_kind: SourceKind::CodexDesktop,
@@ -349,6 +349,12 @@ fn read_rollout_lines<R: BufRead>(
             observed_at_ms: Utc::now().timestamp_millis(),
             archived,
             safe_title: titles.get(&source_session_id).cloned(),
+            lifecycle_id: None,
+            turn_id: None,
+            item_id: None,
+            item_kind: None,
+            status: None,
+            tool_kind: None,
         })));
     }
 }

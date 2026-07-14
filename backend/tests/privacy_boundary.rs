@@ -445,11 +445,17 @@ fn observed_event() -> NormalizedEvent {
         source_kind: SourceKind::CodexDesktop,
         event_kind: EventKind::SessionObserved,
         source_session_id: SourceSessionId::parse(SOURCE_ID).unwrap(),
-        source_revision: 1,
+        source_revision: "o1:1".to_owned(),
         occurred_at_ms: 1_721_307_600_000,
         observed_at_ms: 1_721_307_600_001,
         archived: false,
         safe_title: SafeTitle::from_session_index_thread_name(TITLE_CANARY),
+        lifecycle_id: None,
+        turn_id: None,
+        item_id: None,
+        item_kind: None,
+        status: None,
+        tool_kind: None,
     })
 }
 

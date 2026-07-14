@@ -367,11 +367,17 @@ fn observed_event(id: &str, occurred_at_ms: i64, title: Option<&str>) -> Normali
         source_kind: SourceKind::CodexDesktop,
         event_kind: EventKind::SessionObserved,
         source_session_id: SourceSessionId::parse(id).unwrap(),
-        source_revision: u64::try_from(occurred_at_ms).unwrap(),
+        source_revision: format!("o1:{}", u64::try_from(occurred_at_ms).unwrap()),
         occurred_at_ms,
         observed_at_ms: occurred_at_ms,
         archived: false,
         safe_title: title.and_then(SafeTitle::from_session_index_thread_name),
+        lifecycle_id: None,
+        turn_id: None,
+        item_id: None,
+        item_kind: None,
+        status: None,
+        tool_kind: None,
     })
 }
 

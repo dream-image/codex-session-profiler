@@ -203,11 +203,17 @@ mod tests {
             source_kind: SourceKind::CodexDesktop,
             event_kind: EventKind::SessionObserved,
             source_session_id: SourceSessionId::parse(SOURCE_ID).unwrap(),
-            source_revision: 1,
+            source_revision: "o1:1".to_owned(),
             occurred_at_ms: 1_720_958_400_000,
             observed_at_ms: 1_720_958_400_100,
             archived: false,
             safe_title: SafeTitle::from_session_index_thread_name("Safe explicit title"),
+            lifecycle_id: None,
+            turn_id: None,
+            item_id: None,
+            item_kind: None,
+            status: None,
+            tool_kind: None,
         })
     }
 }

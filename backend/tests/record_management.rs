@@ -369,11 +369,17 @@ fn observed_event(id: &str, revision: u64, title: &str) -> NormalizedEvent {
         source_kind: SourceKind::CodexDesktop,
         event_kind: EventKind::SessionObserved,
         source_session_id: SourceSessionId::parse(id).unwrap(),
-        source_revision: revision,
+        source_revision: format!("o1:{revision}"),
         occurred_at_ms: 1_720_958_400_000,
         observed_at_ms: 1_720_958_400_100 + revision as i64,
         archived: false,
         safe_title: SafeTitle::from_session_index_thread_name(title),
+        lifecycle_id: None,
+        turn_id: None,
+        item_id: None,
+        item_kind: None,
+        status: None,
+        tool_kind: None,
     })
 }
 

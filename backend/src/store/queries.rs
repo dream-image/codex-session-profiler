@@ -295,11 +295,17 @@ mod tests {
             source_kind: SourceKind::CodexDesktop,
             event_kind: EventKind::SessionObserved,
             source_session_id,
-            source_revision,
+            source_revision: format!("o1:{source_revision}"),
             occurred_at_ms: 1_700_000_000_000 + source_revision as i64,
             observed_at_ms: 1_700_000_000_100 + source_revision as i64,
             archived,
             safe_title: explicit_title.and_then(SafeTitle::from_session_index_thread_name),
+            lifecycle_id: None,
+            turn_id: None,
+            item_id: None,
+            item_kind: None,
+            status: None,
+            tool_kind: None,
         })
     }
 }

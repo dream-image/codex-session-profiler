@@ -12,10 +12,12 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::domain::normalized_event::{
-    EventKind, NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, SourceKind,
+    NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, SourceKind, is_valid_safe_label,
+    is_valid_source_revision,
 };
 use crate::domain::session::{RecordId, ScanGeneration, ScanProgress, ScanReason, ScanState};
 use crate::projection::session_catalog::{apply_normalized_event, refresh_catalog_identity};
+use crate::source::rollout_contract::RolloutCursor;
 use crate::store::{
     ClearAllAck, ClearAllConflict, ClearAllPayload, ClearAllResult, CommitAck, RestoreAck,
     RestorePayload, StoreCommand, StoreError, StoreHandle, StoreReply,
@@ -39,12 +41,20 @@ impl PreCommitBarrier for NoopPreCommitBarrier {
 #[derive(Clone)]
 pub struct WriterOptions {
     pub pre_commit_barrier: Arc<dyn PreCommitBarrier>,
+    pub fault: Option<WriterFault>,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriterFault {
+    AfterFactInsert,
 }
 
 impl Default for WriterOptions {
     fn default() -> Self {
         Self {
             pre_commit_barrier: Arc::new(NoopPreCommitBarrier),
+            fault: None,
         }
     }
 }
@@ -89,7 +99,12 @@ pub async fn spawn_single_writer_with_options(
     secure_database_permissions(&database_path)?;
 
     let (sender, receiver) = mpsc::channel(64);
-    let task = tokio::spawn(run_writer(connection, receiver, options.pre_commit_barrier));
+    let task = tokio::spawn(run_writer(
+        connection,
+        receiver,
+        options.pre_commit_barrier,
+        options.fault,
+    ));
     Ok((SingleWriter { task }, StoreHandle { sender }))
 }
 
@@ -97,6 +112,7 @@ async fn run_writer(
     mut connection: SqliteConnection,
     mut receiver: mpsc::Receiver<StoreCommand>,
     pre_commit_barrier: Arc<dyn PreCommitBarrier>,
+    mut fault: Option<WriterFault>,
 ) {
     while let Some(command) = receiver.recv().await {
         match command {
@@ -109,7 +125,23 @@ async fn run_writer(
                 event,
                 reply,
             } => {
-                let result = ingest(&mut connection, generation, &event).await;
+                let result = ingest(&mut connection, generation, &event, None, &mut fault).await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::IngestRollout {
+                generation,
+                event,
+                cursor,
+                reply,
+            } => {
+                let result = ingest(
+                    &mut connection,
+                    generation,
+                    &event,
+                    Some(cursor),
+                    &mut fault,
+                )
+                .await;
                 let _ = reply.send(result);
             }
             StoreCommand::UpdateScanProgress {
@@ -182,15 +214,17 @@ async fn ingest(
     connection: &mut SqliteConnection,
     generation: ScanGeneration,
     event: &NormalizedEvent,
+    cursor: Option<RolloutCursor>,
+    fault: &mut Option<WriterFault>,
 ) -> StoreReply<CommitAck> {
     let NormalizedEvent::V1(event_v1) = event;
     if event_v1.schema_version != NORMALIZED_EVENT_SCHEMA_V1
         || event_v1.source_kind != SourceKind::CodexDesktop
-        || event_v1.event_kind != EventKind::SessionObserved
+        || !is_valid_source_revision(&event_v1.source_revision)
+        || !valid_event_labels(event_v1)
     {
         return Err(StoreError::InvalidScanState);
     }
-    let source_revision = to_storage_u64(event_v1.source_revision)?;
     let generation_value = generation.0;
     let mut transaction = connection.begin().await.map_err(store_database_error)?;
     let state = load_state_head(&mut transaction).await?;
@@ -231,20 +265,34 @@ async fn ingest(
         "safeTitle": event_v1.safe_title.as_ref().map(|title| title.as_str()),
     })
     .to_string();
+    let event_kind = event_v1.event_kind.as_str();
+    let idempotency_key = format!(
+        "codex_desktop:{}:{}:{}",
+        event_v1.source_session_id.as_string(),
+        event_kind,
+        event_v1.source_revision
+    );
     let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload) VALUES ('codex_desktop:' || ? || ':session_observed:' || CAST(? AS TEXT), ?, ?, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, status, tool_kind) VALUES (?, ?, ?, 'codex_desktop', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(event_v1.source_session_id)
-    .bind(source_revision)
+    .bind(idempotency_key)
     .bind(record_id.0.to_string())
     .bind(i64::from(event_v1.schema_version))
+    .bind(event_kind)
     .bind(event_v1.source_session_id)
-    .bind(source_revision)
+    .bind(&event_v1.source_revision)
     .bind(event_v1.occurred_at_ms)
     .bind(event_v1.observed_at_ms)
     .bind(event_v1.archived)
     .bind(event_v1.safe_title.as_ref().map(|title| title.as_str()))
     .bind(safe_payload)
+    .bind(event_v1.event_kind.lifecycle_kind().as_str())
+    .bind(event_v1.lifecycle_id.as_deref())
+    .bind(event_v1.turn_id.as_deref())
+    .bind(event_v1.item_id.as_deref())
+    .bind(event_v1.item_kind.as_deref())
+    .bind(event_v1.status.as_deref())
+    .bind(event_v1.tool_kind.as_deref())
     .execute(&mut *transaction)
     .await
     .map_err(store_database_error)?
@@ -254,6 +302,31 @@ async fn ingest(
         return Ok(CommitAck {
             revision: state.revision,
         });
+    }
+
+    if fault.is_some_and(|value| value == WriterFault::AfterFactInsert) {
+        *fault = None;
+        return Err(StoreError::Database);
+    }
+
+    if let Some(cursor) = cursor {
+        let file_size = to_storage_u64(cursor.byte_offset)?;
+        let logical_line_ordinal = to_storage_u64(cursor.logical_line_ordinal)?;
+        sqlx::query(
+            "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = excluded.archived, updated_at_ms = excluded.updated_at_ms",
+        )
+        .bind(event_v1.source_session_id)
+        .bind("rollout")
+        .bind("unknown")
+        .bind(file_size)
+        .bind(logical_line_ordinal)
+        .bind(file_size)
+        .bind(0_i64)
+        .bind(event_v1.archived)
+        .bind(event_v1.observed_at_ms)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
     }
 
     let revision = state
@@ -270,6 +343,18 @@ async fn ingest(
         .map_err(store_database_error)?;
     transaction.commit().await.map_err(store_database_error)?;
     Ok(CommitAck { revision })
+}
+
+fn valid_event_labels(event: &crate::domain::normalized_event::NormalizedEventV1) -> bool {
+    event
+        .lifecycle_id
+        .as_deref()
+        .is_none_or(is_valid_safe_label)
+        && event.turn_id.as_deref().is_none_or(is_valid_safe_label)
+        && event.item_id.as_deref().is_none_or(is_valid_safe_label)
+        && event.item_kind.as_deref().is_none_or(is_valid_safe_label)
+        && event.status.as_deref().is_none_or(is_valid_safe_label)
+        && event.tool_kind.as_deref().is_none_or(is_valid_safe_label)
 }
 
 fn secure_database_permissions(database_path: &Path) -> StoreReply<()> {
@@ -745,11 +830,17 @@ mod tests {
             source_kind: SourceKind::CodexDesktop,
             event_kind: EventKind::SessionObserved,
             source_session_id,
-            source_revision,
+            source_revision: format!("o1:{source_revision}"),
             occurred_at_ms: 1_700_000_000_000,
             observed_at_ms: 1_700_000_000_100,
             archived: false,
             safe_title: None,
+            lifecycle_id: None,
+            turn_id: None,
+            item_id: None,
+            item_kind: None,
+            status: None,
+            tool_kind: None,
         })
     }
 

@@ -16,7 +16,7 @@ pub async fn apply_normalized_event(
         ProjectionInput {
             record_id,
             source_session_id: event.source_session_id,
-            source_revision: event.source_revision,
+            source_revision: event.source_revision.clone(),
             occurred_at_ms: event.occurred_at_ms,
             archived: event.archived,
             explicit_title: event.safe_title.as_ref().map(|title| title.as_str()),
@@ -29,7 +29,7 @@ pub async fn apply_normalized_event(
 struct ProjectionInput<'a> {
     record_id: RecordId,
     source_session_id: SourceSessionId,
-    source_revision: u64,
+    source_revision: String,
     occurred_at_ms: i64,
     archived: bool,
     explicit_title: Option<&'a str>,
@@ -53,7 +53,7 @@ pub async fn replay_session_catalog(
         let record_id = parse_record_id(fact.try_get::<String, _>("record_id")?)?;
         let source_session_id =
             parse_source_session_id(fact.try_get::<String, _>("source_session_id")?)?;
-        let source_revision = from_storage_u64(fact.try_get("source_revision")?)?;
+        let source_revision = fact.try_get::<String, _>("source_revision")?;
         let occurred_at_ms = fact.try_get("occurred_at_ms")?;
         let archived = fact.try_get("archived")?;
         let explicit_title = fact.try_get::<Option<String>, _>("explicit_title")?;
@@ -82,7 +82,6 @@ async fn apply_projection_values(
     input: ProjectionInput<'_>,
     revision: u64,
 ) -> Result<(), sqlx::Error> {
-    let source_revision = to_storage_u64(input.source_revision)?;
     let revision = to_storage_u64(revision)?;
     let short_id = input.source_session_id.short_id();
     let display_title = input
@@ -95,7 +94,7 @@ async fn apply_projection_values(
     )
     .bind(input.record_id.0.to_string())
     .bind(input.source_session_id)
-    .bind(source_revision)
+    .bind(input.source_revision)
     .bind(short_id)
     .bind(input.explicit_title)
     .bind(display_title)
@@ -185,11 +184,6 @@ fn to_storage_u64(value: u64) -> Result<i64, sqlx::Error> {
         .map_err(|_| sqlx::Error::Protocol("numeric value exceeds storage range".to_owned()))
 }
 
-fn from_storage_u64(value: i64) -> Result<u64, sqlx::Error> {
-    u64::try_from(value)
-        .map_err(|_| sqlx::Error::Protocol("invalid stored numeric value".to_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
@@ -266,7 +260,7 @@ mod tests {
         .bind(format!("fact:{source_session_id}"))
         .bind(Uuid::new_v4().to_string())
         .bind(source_session_id)
-        .bind(occurred_at_ms)
+        .bind(format!("o1:{occurred_at_ms}"))
         .bind(occurred_at_ms)
         .bind(occurred_at_ms)
         .bind(archived)
