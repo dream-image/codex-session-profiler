@@ -107,16 +107,43 @@ Plans:
 **Plans:** 10 plans
 
 Plans:
+**Wave 1**
+
 - [ ] 02-01-PLAN.md — 活跃 rollout 完整行 tail、事务游标与近实时提交
 - [ ] 02-02-PLAN.md — rollout 生命周期事实、canonical source_revision 与事务游标合同
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 02-03-PLAN.md — active JSONL tail 与 committed polling
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 02-04-PLAN.md — notify 唤醒与权威 reconcile
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [ ] 02-05-PLAN.md — 归档 replay 与 active/archive 跨文件去重
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
 - [ ] 02-06-PLAN.md — 恢复、兼容告警与隐私 fixture matrix
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
 - [ ] 02-07-PLAN.md — 来源健康、延迟、告警与 partial/offline API
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
 - [ ] 02-08-PLAN.md — 前端健康 DTO、polling 与 recordId 选择
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
 - [ ] 02-09-PLAN.md — 多 session 稳定选择与健康 UI
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
 - [ ] 02-10-PLAN.md — 前端 polling smoke
+
 **UI hint**: yes
 
 ### Phase 3: OTLP 精确增强
