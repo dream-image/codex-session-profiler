@@ -18,7 +18,7 @@ pub struct CatalogSnapshotDto {
 }
 
 impl CatalogSnapshotDto {
-    pub fn from_snapshot(
+    pub fn from_db_snapshot(
         snapshot: CatalogDbSnapshot,
         resolved_codex_home: &str,
         security: &ProcessSecurityState,

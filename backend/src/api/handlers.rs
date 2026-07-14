@@ -18,7 +18,7 @@ pub async fn get_catalog(
         .catalog_snapshot()
         .await
         .map_err(ApiError::from_store)?;
-    Ok(Json(CatalogSnapshotDto::from_snapshot(
+    Ok(Json(CatalogSnapshotDto::from_db_snapshot(
         snapshot,
         &state.resolved_codex_home,
         &state.security,
