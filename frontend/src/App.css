@@ -1,5 +1,6 @@
 .app-shell {
   min-height: 100svh;
+  overflow-x: hidden;
   padding: 28px clamp(24px, 6vw, 88px) 48px;
 }
 
@@ -210,6 +211,7 @@
 
 .catalog-status {
   align-items: flex-end;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 32px;
   margin-top: 24px;
@@ -247,6 +249,99 @@
 
 .catalog-status dl div {
   min-width: 72px;
+}
+
+.catalog-progress {
+  flex: 1 1 420px;
+}
+
+.rollout-health {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.rollout-health-heading,
+.rollout-warnings,
+.session-health,
+.session-card-actions {
+  display: flex;
+  align-items: center;
+}
+
+.rollout-health-heading {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.rollout-health-heading .status-label {
+  margin: 0;
+}
+
+.rollout-health-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 14px 0 0;
+}
+
+.rollout-health-metrics dd {
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+}
+
+.rollout-warnings {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.rollout-warnings span {
+  padding: 5px 8px;
+  border-radius: 999px;
+  color: #745a10;
+  background: #fff8dc;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.health-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-strong);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+
+.health-collecting .health-dot,
+.health-active .health-dot {
+  background: var(--success);
+}
+
+.health-partial .health-dot {
+  background: #c08b18;
+}
+
+.health-offline .health-dot {
+  background: #9f2f38;
+}
+
+.health-idle .health-dot,
+.health-completed .health-dot {
+  background: var(--ink-muted);
 }
 
 .catalog-status dt {
@@ -295,10 +390,28 @@
   background: var(--surface);
 }
 
+.session-card.is-selected {
+  padding: 19px;
+  border: 2px solid var(--accent);
+  box-shadow: 0 12px 28px rgb(82 109 229 / 12%);
+}
+
+.session-card-main {
+  min-width: 0;
+}
+
 .session-card h3 {
   margin: 0 0 12px;
   color: var(--ink-strong);
   font-size: 1rem;
+}
+
+.selected-label {
+  display: block;
+  margin: -4px 0 10px;
+  color: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 700;
 }
 
 .session-card p {
@@ -306,6 +419,28 @@
   margin: 0 16px 0 0;
   color: var(--ink-muted);
   font-size: 0.8rem;
+}
+
+.session-health {
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 14px;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+
+.session-card-actions {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.session-select-button {
+  color: var(--accent) !important;
+  border-color: rgb(82 109 229 / 28%) !important;
+  background: rgb(82 109 229 / 6%) !important;
+  font-weight: 700;
 }
 
 .session-card button,
@@ -524,6 +659,19 @@ button:disabled {
 
   .catalog-status dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .catalog-progress,
+  .rollout-health {
+    flex-basis: 100%;
+  }
+
+  .rollout-health-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .session-card-actions {
+    justify-content: flex-start;
   }
 
   .session-card button {

@@ -137,7 +137,7 @@ export class CatalogPollController {
         this.publish({
           snapshot: this.state.snapshot,
           loading: false,
-          error: '无法刷新 Session 目录。',
+          error: '刷新失败，已保留上次已提交数据；正在自动重试。',
         })
       }
     } finally {

@@ -18,6 +18,7 @@ type CatalogViewProps = {
   loading: boolean
   error: string | null
   selectedSession: SessionRecord | null
+  deleteDialogOpen: boolean
   deletePending: boolean
   deleteError: string | null
   clearDialogOpen: boolean
@@ -27,7 +28,9 @@ type CatalogViewProps = {
   clearError: string | null
   restorePendingId: string | null
   restoreError: string | null
-  onSelectSession: (session: SessionRecord) => void
+  selectedRecordId: string | null
+  onSelectRecord: (recordId: string) => void
+  onRequestDelete: (session: SessionRecord) => void
   onCancelDelete: () => void
   onConfirmDelete: () => Promise<void>
   onOpenClear: () => void
@@ -42,6 +45,7 @@ export function CatalogView({
   loading,
   error,
   selectedSession,
+  deleteDialogOpen,
   deletePending,
   deleteError,
   clearDialogOpen,
@@ -51,7 +55,9 @@ export function CatalogView({
   clearError,
   restorePendingId,
   restoreError,
-  onSelectSession,
+  selectedRecordId,
+  onSelectRecord,
+  onRequestDelete,
   onCancelDelete,
   onConfirmDelete,
   onOpenClear,
@@ -128,10 +134,12 @@ export function CatalogView({
           </p>
         ) : null}
         {hasSessions && snapshot !== null ? (
-          <SessionList
-            sessions={snapshot.sessions}
-            onDelete={onSelectSession}
-          />
+        <SessionList
+          sessions={snapshot.sessions}
+          selectedRecordId={selectedRecordId}
+          onSelect={onSelectRecord}
+          onDelete={onRequestDelete}
+        />
         ) : null}
         {showEmptyState && snapshot !== null ? (
           <CatalogEmptyState scan={snapshot.scan} />
@@ -146,7 +154,7 @@ export function CatalogView({
         ) : null}
       </section>
 
-      {selectedSession !== null ? (
+      {deleteDialogOpen && selectedSession !== null ? (
         <DeleteSessionDialog
           session={selectedSession}
           pending={deletePending}
@@ -173,15 +181,15 @@ export function CatalogView({
 function App() {
   const client = useRef(new CatalogClient()).current
   const catalog = useSessionCatalog(client)
-  const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(
-    null,
-  )
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+
+  const selectedSession = catalog.selectedSession
 
   const confirmDelete = async () => {
     if (selectedSession === null) return
     if (await catalog.deleteRecord(selectedSession.recordId)) {
-      setSelectedSession(null)
+      setDeleteDialogOpen(false)
     }
   }
 
@@ -195,6 +203,7 @@ function App() {
       loading={catalog.loading}
       error={catalog.error}
       selectedSession={selectedSession}
+      deleteDialogOpen={deleteDialogOpen}
       deletePending={catalog.deletePending}
       deleteError={catalog.deleteError}
       clearDialogOpen={clearDialogOpen}
@@ -204,13 +213,19 @@ function App() {
       clearError={catalog.clearError}
       restorePendingId={catalog.restorePendingId}
       restoreError={catalog.restoreError}
-      onSelectSession={(session) => {
+      selectedRecordId={catalog.selectedRecordId}
+      onSelectRecord={(recordId) => {
         catalog.dismissDeleteError()
-        setSelectedSession(session)
+        catalog.selectRecord(recordId)
+      }}
+      onRequestDelete={(session) => {
+        catalog.dismissDeleteError()
+        catalog.selectRecord(session.recordId)
+        setDeleteDialogOpen(true)
       }}
       onCancelDelete={() => {
         catalog.dismissDeleteError()
-        setSelectedSession(null)
+        setDeleteDialogOpen(false)
       }}
       onConfirmDelete={confirmDelete}
       onOpenClear={() => {
