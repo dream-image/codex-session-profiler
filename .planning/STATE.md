@@ -5,16 +5,16 @@ milestone_name: milestone
 current_phase: 01
 current_phase_name: session
 status: executing
-stopped_at: Completed 01-02-PLAN.md
-last_updated: "2026-07-14T12:03:49.028Z"
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-07-14T12:23:14.347Z"
 last_activity: 2026-07-14
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 13
-  completed_plans: 2
-  percent: 15
+  completed_plans: 3
+  percent: 23
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 ## Current Position
 
 Phase: 01 (session) — EXECUTING
-Plan: 3 of 13
+Plan: 4 of 13
 Status: Ready to execute
 Last activity: 2026-07-14 — Phase 01 execution started
 
-Progress: [██░░░░░░░░] 15%
+Progress: [██░░░░░░░░] 23%
 
 ## Performance Metrics
 
@@ -57,6 +57,7 @@ Progress: [██░░░░░░░░] 15%
 *Updated after each plan completion*
 | Phase 01 P01 | 4 min | 2 tasks | 4 files |
 | Phase 01 P02 | 4 min | 3 tasks | 19 files |
+| Phase 01 P03 | 14 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -73,6 +74,9 @@ Recent decisions affecting current work:
 - [Phase 01]: Keep notify, opentelemetry-proto, and prost out of the resolved Phase 1 graph, and futures-util out of root direct dependencies. — Realtime and OTLP capabilities are deferred to later phases.
 - [Phase 01]: Use create-vite@9.1.1, the human-approved registry current release, as the exact frontend generator. — The exact tarball, manifest, repositories, integrities, and lifecycle boundary passed the blocking approval gate.
 - [Phase 01]: Preserve the approved generator-owned TypeScript, Vite, and Oxlint configuration while replacing only the demo UI. — The audited scaffold remains reproducible while product-facing files can evolve independently.
+- [Phase 01]: Use regular runtime-generated sources for the walking skeleton. — Startup ordering remains owned by the injected-adapter app test in plan 01-06.
+- [Phase 01]: Derive mutation Host and Origin from the runtime listener URL. — The contract also requires the runtime token, JSON content type, and exact empty-object body.
+- [Phase 01]: Compare resolved CODEX_HOME with the canonical physical fixture root. — This prevents macOS /var and /private/var aliases from producing false failures.
 
 ### Pending Todos
 
@@ -94,6 +98,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-14T12:03:27.927Z
-Stopped at: Completed 01-02-PLAN.md
+Last session: 2026-07-14T12:23:14.341Z
+Stopped at: Completed 01-03-PLAN.md
 Resume file: None

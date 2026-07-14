@@ -43,7 +43,7 @@
   3. session 目录产生期间，提示词、reasoning、代码、diff、命令参数和工具输出正文不会出现在队列、日志、SQLite 或浏览器响应中。
   4. 用户可以删除一个 session 的分析记录或清空全部记录，并立即看到目录更新。
 
-**Plans**: 2/13 plans executed
+**Plans**: 3/13 plans executed
 Plans:
 **Wave 1**
 
@@ -52,7 +52,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 01-03-PLAN.md — walking-skeleton RED contracts
+- [x] 01-03-PLAN.md — walking-skeleton RED contracts
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -164,7 +164,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. 安全 Session 目录 | 2/13 | In Progress|  |
+| 1. 安全 Session 目录 | 3/13 | In Progress|  |
 | 2. 实时 Rollout 与来源健康 | 0/TBD | Not started | - |
 | 3. OTLP 精确增强 | 0/TBD | Not started | - |
 | 4. 可信五阶段分析 | 0/TBD | Not started | - |
