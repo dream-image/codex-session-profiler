@@ -283,6 +283,179 @@ async fn rollout_archive_overlap() {
     assert!(catalog_archived);
 }
 
+#[tokio::test]
+async fn rollout_fixture_matrix_invalid_lines_continue() {
+    let fixture = support::RolloutRecoveryFixture::new().unwrap();
+    let valid_first = support::session_meta_line(SOURCE_SESSION_ID, "2026-07-14T00:00:00.000Z");
+    let valid_second = support::session_meta_line(SOURCE_SESSION_ID, "2026-07-14T00:00:01.000Z");
+    let canary = "PROMPT_CANARY_DO_NOT_PERSIST_02_06";
+    let mut oversized = vec![b'x'; 1024 * 1024 + 1];
+    oversized.push(b'\n');
+    let mut prefix = Vec::new();
+    prefix.extend_from_slice(b"not-json\n");
+    prefix.extend_from_slice(
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "future_event",
+                "payload": {"text": canary}
+            })
+        )
+        .as_bytes(),
+    );
+    prefix.extend_from_slice(
+        br#"{"type":"session_meta","payload":{"timestamp":"2026-07-14T00:00:00.000Z"}}
+"#,
+    );
+    prefix.extend_from_slice(&oversized);
+    prefix.extend_from_slice(&valid_first);
+    fixture.write_active(&prefix).unwrap();
+
+    let (_writer, store) =
+        spawn_single_writer_with_options(fixture.database_path(), WriterOptions::default())
+            .await
+            .unwrap();
+    let generation = store.begin_scan(ScanReason::Startup).await.unwrap();
+    let mut tailer = JsonlRolloutTailer::new(
+        fixture.active_path(),
+        false,
+        HashMap::new(),
+        fixture.database_path(),
+    );
+    let mut sink = StoreHandleRolloutWriter::new(store, generation);
+    assert!(
+        run_rollout_cycle(&mut tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let partial = &valid_second[..valid_second.len() - 1];
+    fixture.append_active(partial).unwrap();
+    assert!(
+        run_rollout_cycle(&mut tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    fixture.append_active(b"\n").unwrap();
+    assert!(
+        run_rollout_cycle(&mut tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let mut connection = connect(fixture.database_path()).await;
+    assert_eq!(count(&mut connection, "normalized_events").await, 2);
+    let source_revisions: Vec<String> = sqlx::query_scalar(
+        "SELECT source_revision FROM normalized_events ORDER BY source_revision",
+    )
+    .fetch_all(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(source_revisions, vec!["l1:5", "l1:6"]);
+    let payloads: Vec<String> = sqlx::query_scalar("SELECT safe_payload FROM normalized_events")
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+    assert!(payloads.iter().all(|payload| !payload.contains(canary)));
+}
+
+#[tokio::test]
+async fn rollout_fixture_matrix_recovery() {
+    let fixture = support::RolloutRecoveryFixture::new().unwrap();
+    let first = support::session_meta_line(SOURCE_SESSION_ID, "2026-07-14T00:00:00.000Z");
+    let second = support::session_meta_line(SOURCE_SESSION_ID, "2026-07-14T00:00:01.000Z");
+    fixture.write_active(&first).unwrap();
+
+    let (_writer, store) =
+        spawn_single_writer_with_options(fixture.database_path(), WriterOptions::default())
+            .await
+            .unwrap();
+    let generation = store.begin_scan(ScanReason::Startup).await.unwrap();
+    let mut tailer = JsonlRolloutTailer::new(
+        fixture.active_path(),
+        false,
+        HashMap::new(),
+        fixture.database_path(),
+    );
+    let mut sink = StoreHandleRolloutWriter::new(store, generation);
+    assert!(
+        run_rollout_cycle(&mut tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let renamed_path = fixture.rename_active().unwrap();
+    let mut renamed_tailer = JsonlRolloutTailer::new(
+        &renamed_path,
+        false,
+        HashMap::new(),
+        fixture.database_path(),
+    );
+    assert!(
+        run_rollout_cycle(&mut renamed_tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    fixture
+        .write_active(&[first.as_slice(), second.as_slice()].concat())
+        .unwrap();
+    let mut replacement_tailer = JsonlRolloutTailer::new(
+        fixture.active_path(),
+        false,
+        HashMap::new(),
+        fixture.database_path(),
+    );
+    assert!(
+        run_rollout_cycle(&mut replacement_tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        run_rollout_cycle(&mut replacement_tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    fixture.write_active(&first).unwrap();
+    let mut truncated_tailer = JsonlRolloutTailer::new(
+        fixture.active_path(),
+        false,
+        HashMap::new(),
+        fixture.database_path(),
+    );
+    assert!(
+        run_rollout_cycle(&mut truncated_tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let mut restarted_tailer = JsonlRolloutTailer::new(
+        fixture.active_path(),
+        false,
+        HashMap::new(),
+        fixture.database_path(),
+    );
+    assert!(
+        run_rollout_cycle(&mut restarted_tailer, &mut sink)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let mut connection = connect(fixture.database_path()).await;
+    assert_eq!(count(&mut connection, "normalized_events").await, 2);
+    assert_eq!(count(&mut connection, "session_catalog").await, 1);
+}
+
 const SOURCE_SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";
 
 async fn connect(path: &std::path::Path) -> SqliteConnection {

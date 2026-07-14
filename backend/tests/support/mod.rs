@@ -79,6 +79,77 @@ pub struct RolloutArchiveOverlapFixture {
     database_path: PathBuf,
 }
 
+pub struct RolloutRecoveryFixture {
+    root: TempDir,
+    database_path: PathBuf,
+    active_path: PathBuf,
+}
+
+impl RolloutRecoveryFixture {
+    pub fn new() -> io::Result<Self> {
+        let root = Builder::new()
+            .prefix("codex-profiler-recovery-")
+            .tempdir()?;
+        let session_dir = root.path().join("sessions/2026/07/14");
+        fs::create_dir_all(&session_dir)?;
+        let active_path = session_dir.join(format!(
+            "rollout-2026-07-14T00-00-00-{SOURCE_SESSION_ID}.jsonl"
+        ));
+        Ok(Self {
+            database_path: root.path().join("catalog.sqlite3"),
+            active_path,
+            root,
+        })
+    }
+
+    pub fn database_path(&self) -> &Path {
+        &self.database_path
+    }
+
+    pub fn active_path(&self) -> &Path {
+        &self.active_path
+    }
+
+    pub fn write_active(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::write(&self.active_path, bytes)
+    }
+
+    pub fn append_active(&self, bytes: &[u8]) -> io::Result<()> {
+        let mut file = OpenOptions::new().append(true).open(&self.active_path)?;
+        file.write_all(bytes)?;
+        file.flush()
+    }
+
+    pub fn replace_active(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::remove_file(&self.active_path)?;
+        self.write_active(bytes)
+    }
+
+    pub fn rename_active(&self) -> io::Result<PathBuf> {
+        let renamed_dir = self.root.path().join("renamed");
+        fs::create_dir_all(&renamed_dir)?;
+        let renamed_path = renamed_dir.join(self.active_path.file_name().unwrap());
+        fs::rename(&self.active_path, &renamed_path)?;
+        Ok(renamed_path)
+    }
+}
+
+pub fn session_meta_line(source_session_id: &str, timestamp: &str) -> Vec<u8> {
+    format!(
+        "{{\"timestamp\":\"{timestamp}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{source_session_id}\",\"timestamp\":\"{timestamp}\"}}}}\n"
+    )
+    .into_bytes()
+}
+
+pub const WARNING_LABELS: [(&str, &str); 6] = [
+    ("unknown_event", "未知事件"),
+    ("parse_failure", "格式解析失败"),
+    ("cursor_rebuild", "游标重建"),
+    ("clock_anomaly", "时钟异常"),
+    ("source_unreadable", "来源不可读"),
+    ("source_missing", "来源消失"),
+];
+
 impl RolloutArchiveOverlapFixture {
     pub fn new() -> io::Result<Self> {
         let codex_home = Builder::new().prefix("codex-profiler-archive-").tempdir()?;
