@@ -1,10 +1,23 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::Utc;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+use sqlx::{Connection, SqliteConnection};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
 
-use crate::store::{StoreError, StoreHandle, StoreReply};
+use crate::domain::normalized_event::{
+    EventKind, NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, SourceKind,
+};
+use crate::domain::session::{RecordId, ScanGeneration, ScanProgress, ScanReason, ScanState};
+use crate::projection::session_catalog::apply_normalized_event;
+use crate::store::{CommitAck, StoreCommand, StoreError, StoreHandle, StoreReply};
 
+#[doc(hidden)]
 #[async_trait]
 pub trait PreCommitBarrier: Send + Sync {
     async fn before_terminal_commit(&self);
@@ -18,6 +31,7 @@ impl PreCommitBarrier for NoopPreCommitBarrier {
     async fn before_terminal_commit(&self) {}
 }
 
+#[doc(hidden)]
 #[derive(Clone)]
 pub struct WriterOptions {
     pub pre_commit_barrier: Arc<dyn PreCommitBarrier>,
@@ -31,7 +45,15 @@ impl Default for WriterOptions {
     }
 }
 
-pub struct SingleWriter;
+pub struct SingleWriter {
+    task: JoinHandle<()>,
+}
+
+impl Drop for SingleWriter {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
 
 pub async fn spawn_single_writer(
     database_path: impl AsRef<Path>,
@@ -41,10 +63,403 @@ pub async fn spawn_single_writer(
 
 #[doc(hidden)]
 pub async fn spawn_single_writer_with_options(
-    _database_path: impl AsRef<Path>,
-    _options: WriterOptions,
+    database_path: impl AsRef<Path>,
+    options: WriterOptions,
 ) -> StoreReply<(SingleWriter, StoreHandle)> {
-    Err(StoreError::ManagementUnavailable)
+    let mut connection = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(database_path)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5))
+            .journal_mode(SqliteJournalMode::Wal)
+            .pragma("secure_delete", "ON"),
+    )
+    .await
+    .map_err(|_| StoreError::Database)?;
+    sqlx::migrate!()
+        .run(&mut connection)
+        .await
+        .map_err(|_| StoreError::Database)?;
+
+    let (sender, receiver) = mpsc::channel(64);
+    let task = tokio::spawn(run_writer(connection, receiver, options.pre_commit_barrier));
+    Ok((SingleWriter { task }, StoreHandle { sender }))
+}
+
+async fn run_writer(
+    mut connection: SqliteConnection,
+    mut receiver: mpsc::Receiver<StoreCommand>,
+    pre_commit_barrier: Arc<dyn PreCommitBarrier>,
+) {
+    while let Some(command) = receiver.recv().await {
+        match command {
+            StoreCommand::BeginScan { reason, reply } => {
+                let result = begin_scan(&mut connection, reason).await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::Ingest {
+                generation,
+                event,
+                reply,
+            } => {
+                let result = ingest(&mut connection, generation, &event).await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::UpdateScanProgress {
+                generation,
+                state,
+                reply,
+            } => {
+                let result = update_scan_progress(&mut connection, generation, &state).await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::CompleteScan {
+                generation,
+                state,
+                reply,
+            } => {
+                let result = complete_scan(
+                    &mut connection,
+                    generation,
+                    &state,
+                    pre_commit_barrier.as_ref(),
+                )
+                .await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::DeleteOne { record_id, reply } => {
+                let result = delete_one(&mut connection, record_id).await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::ClearAll { payload, reply } => {
+                let _ = payload;
+                let _ = reply.send(Err(StoreError::ManagementUnavailable));
+            }
+            StoreCommand::Restore { payload, reply } => {
+                let _ = payload;
+                let _ = reply.send(Err(StoreError::ManagementUnavailable));
+            }
+        }
+    }
+}
+
+async fn begin_scan(
+    connection: &mut SqliteConnection,
+    _reason: ScanReason,
+) -> StoreReply<ScanGeneration> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    let generation = state
+        .accepted_generation
+        .max(state.generation_fence)
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query(
+        "UPDATE app_state SET revision = ?, accepted_generation = ?, scan_state = 'resolving', scan_generation = ?, scan_examined = 0, scan_discovered = 0 WHERE singleton_id = 1",
+    )
+    .bind(to_storage_u64(revision)?)
+    .bind(to_storage_u64(generation)?)
+    .bind(to_storage_u64(generation)?)
+    .execute(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(ScanGeneration(generation))
+}
+
+async fn ingest(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    event: &NormalizedEvent,
+) -> StoreReply<CommitAck> {
+    let NormalizedEvent::V1(event_v1) = event;
+    if event_v1.schema_version != NORMALIZED_EVENT_SCHEMA_V1
+        || event_v1.source_kind != SourceKind::CodexDesktop
+        || event_v1.event_kind != EventKind::SessionObserved
+    {
+        return Err(StoreError::InvalidScanState);
+    }
+    let source_revision = to_storage_u64(event_v1.source_revision)?;
+    let generation_value = generation.0;
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    if !state.accepts(generation_value) {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+    let ignored: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM ignored_sessions WHERE source_session_id = ?)",
+    )
+    .bind(event_v1.source_session_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    if ignored != 0 {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
+    let existing_record_id: Option<String> = sqlx::query_scalar(
+        "SELECT record_id FROM normalized_events WHERE source_session_id = ? ORDER BY source_revision LIMIT 1",
+    )
+    .bind(event_v1.source_session_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    let record_id = existing_record_id
+        .as_deref()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .map(RecordId)
+        .unwrap_or_else(|| RecordId(Uuid::new_v4()));
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title) VALUES ('codex_desktop:' || ? || ':session_observed:' || CAST(? AS TEXT), ?, ?, 'codex_desktop', 'session_observed', ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(event_v1.source_session_id)
+    .bind(source_revision)
+    .bind(record_id.0.to_string())
+    .bind(i64::from(event_v1.schema_version))
+    .bind(event_v1.source_session_id)
+    .bind(source_revision)
+    .bind(event_v1.occurred_at_ms)
+    .bind(event_v1.observed_at_ms)
+    .bind(event_v1.archived)
+    .bind(event_v1.safe_title.as_ref().map(|title| title.as_str()))
+    .execute(&mut *transaction)
+    .await
+    .map_err(store_database_error)?
+    .rows_affected();
+    if inserted == 0 {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    apply_normalized_event(&mut transaction, event, record_id, revision)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(CommitAck { revision })
+}
+
+async fn update_scan_progress(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    scan_state: &ScanState,
+) -> StoreReply<CommitAck> {
+    let parts = ScanStateParts::from_state(scan_state)?;
+    if parts.generation != generation || parts.terminal {
+        return Err(StoreError::InvalidScanState);
+    }
+    write_scan_state(connection, generation, parts, None).await
+}
+
+async fn complete_scan(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    scan_state: &ScanState,
+    pre_commit_barrier: &dyn PreCommitBarrier,
+) -> StoreReply<CommitAck> {
+    let parts = ScanStateParts::from_state(scan_state)?;
+    if parts.generation != generation || !parts.terminal {
+        return Err(StoreError::InvalidScanState);
+    }
+    write_scan_state(connection, generation, parts, Some(pre_commit_barrier)).await
+}
+
+async fn write_scan_state(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    parts: ScanStateParts,
+    pre_commit_barrier: Option<&dyn PreCommitBarrier>,
+) -> StoreReply<CommitAck> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    if !state.accepts(generation.0) {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    let completed_generation = parts.terminal.then_some(generation.0);
+    sqlx::query(
+        "UPDATE app_state SET revision = ?, completed_generation = COALESCE(?, completed_generation), scan_state = ?, scan_generation = ?, scan_examined = ?, scan_discovered = ? WHERE singleton_id = 1",
+    )
+    .bind(to_storage_u64(revision)?)
+    .bind(completed_generation.map(to_storage_u64).transpose()?)
+    .bind(parts.name)
+    .bind(to_storage_u64(generation.0)?)
+    .bind(to_storage_u64(parts.progress.examined)?)
+    .bind(to_storage_u64(parts.progress.discovered)?)
+    .execute(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    if let Some(barrier) = pre_commit_barrier {
+        barrier.before_terminal_commit().await;
+    }
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(CommitAck { revision })
+}
+
+async fn delete_one(
+    connection: &mut SqliteConnection,
+    record_id: RecordId,
+) -> StoreReply<CommitAck> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    let record: Option<(String, String)> = sqlx::query_as(
+        "SELECT source_session_id, short_id FROM session_catalog WHERE record_id = ?",
+    )
+    .bind(record_id.0.to_string())
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    let (source_session_id, short_id) = record.ok_or(StoreError::RecordNotFound)?;
+    sqlx::query(
+        "INSERT INTO ignored_sessions (ignored_id, source_session_id, short_id, ignored_at_ms) VALUES (?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&source_session_id)
+    .bind(short_id)
+    .bind(Utc::now().timestamp_millis())
+    .execute(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM session_catalog WHERE record_id = ?")
+        .bind(record_id.0.to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM normalized_events WHERE source_session_id = ?")
+        .bind(source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(CommitAck { revision })
+}
+
+#[derive(Clone, Copy)]
+struct StateHead {
+    revision: u64,
+    accepted_generation: u64,
+    generation_fence: u64,
+}
+
+impl StateHead {
+    fn accepts(self, generation: u64) -> bool {
+        generation == self.accepted_generation && generation >= self.generation_fence
+    }
+}
+
+async fn load_state_head(connection: &mut SqliteConnection) -> StoreReply<StateHead> {
+    let (revision, accepted_generation, generation_fence): (i64, i64, i64) = sqlx::query_as(
+        "SELECT revision, accepted_generation, generation_fence FROM app_state WHERE singleton_id = 1",
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(store_database_error)?;
+    Ok(StateHead {
+        revision: from_storage_u64(revision)?,
+        accepted_generation: from_storage_u64(accepted_generation)?,
+        generation_fence: from_storage_u64(generation_fence)?,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ScanStateParts {
+    generation: ScanGeneration,
+    progress: ScanProgress,
+    name: &'static str,
+    terminal: bool,
+}
+
+impl ScanStateParts {
+    fn from_state(state: &ScanState) -> StoreReply<Self> {
+        let parts = match state {
+            ScanState::Resolving {
+                generation,
+                progress,
+            } => (*generation, *progress, "resolving", false),
+            ScanState::Enumerating {
+                generation,
+                progress,
+            } => (*generation, *progress, "enumerating", false),
+            ScanState::Scanning {
+                generation,
+                progress,
+            } => (*generation, *progress, "scanning", false),
+            ScanState::Complete {
+                generation,
+                progress,
+            } => (*generation, *progress, "complete", true),
+            ScanState::MissingDirectory {
+                generation,
+                progress,
+            } => (*generation, *progress, "missing_directory", true),
+            ScanState::NoSessions {
+                generation,
+                progress,
+            } => (*generation, *progress, "no_sessions", true),
+            ScanState::PermissionDenied {
+                generation,
+                progress,
+            } => (*generation, *progress, "permission_denied", true),
+            ScanState::IncompatibleFormat {
+                generation,
+                progress,
+            } => (*generation, *progress, "incompatible_format", true),
+        };
+        Ok(Self {
+            generation: parts.0,
+            progress: parts.1,
+            name: parts.2,
+            terminal: parts.3,
+        })
+    }
+}
+
+fn to_storage_u64(value: u64) -> StoreReply<i64> {
+    i64::try_from(value).map_err(|_| StoreError::NumericOverflow)
+}
+
+fn from_storage_u64(value: i64) -> StoreReply<u64> {
+    u64::try_from(value).map_err(|_| StoreError::Database)
+}
+
+fn store_database_error(_: sqlx::Error) -> StoreError {
+    StoreError::Database
 }
 
 #[cfg(test)]
