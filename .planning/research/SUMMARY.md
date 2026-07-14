@@ -17,20 +17,20 @@ Codex Session Profiler 应构建成单机 Rust 采集与分析服务配合 React
 
 ### Recommended Stack
 
-详细结论见 [STACK.md](./STACK.md)。推荐以 Tokio 驱动的 Rust 单进程承载采集、SQLite、HTTP 和实时通知，由同一后端服务 Vite 构建产物，保持 loopback 同源。前端不需要 SSR、路由框架、图表库或额外状态管理；React、CSS/SVG、REST 和 SSE 足以支撑首版时间线。
+详细结论见 [STACK.md](./STACK.md)。推荐以 Tokio 驱动的 Rust 单进程承载采集、SQLite、HTTP 和实时通知，由同一后端服务 Vite 构建产物，保持 loopback 同源。前端产品运行时不需要 SSR、路由框架、图表库或额外状态管理；React、CSS/SVG、REST 和 SSE 足以支撑首版时间线。
 
 **Core technologies:**
 
-- Rust 1.97.0 — 本地采集、分类与 API；满足 SQLx 0.9 的 Rust 1.94+ MSRV。
+- Rust 1.96+（本机 1.96.0）— 本地采集、分类与 API；满足 SQLx 0.9 的 Rust 1.94+ MSRV。
 - Tokio 1.52.3 + Axum 0.8.9 — 异步采集、loopback REST、SSE 与静态资源服务。
 - SQLite bundled + SQLx 0.9.0 — session、事件、游标、投影和 revision 的本地持久化。
 - `notify` 8.2.0 + 周期 reconciliation — FSEvents 只负责唤醒，文件与已提交游标才是事实源。
 - `serde` / `serde_json` — 宽松解析所需字段，忽略新增字段并显式处理未知事件。
 - `opentelemetry-proto` 0.32.0 + `prost` 0.14.4 — 仅接收本地 OTLP/HTTP logs，不引入完整 Collector。
-- React 19.2.7 + TypeScript 7.0.2 + Vite 8.1.4 — 本地 SPA、类型化 API 与时间线交互。
+- React 19.2.7 + TypeScript 6.0.3 + Vite 8.1.4 + Oxlint 1.74.0 — `create-vite@9.1.1` exact 模板 ranges 的 2026-07-14 approved lock resolution，用于本地 SPA、类型化 API 与时间线交互。
 - Node.js 24 LTS — Vite 8 构建运行时；Vite 最低要求 Node 20.19+ 或 22.12+。
 
-工程创建必须遵守用户要求：后端使用 `cargo new --bin backend`，前端使用 `npm create vite@latest frontend -- --template react-ts`，不能手写脚手架骨架。
+工程创建必须遵守用户要求：后端使用 `cargo new --bin backend`；前端先核验 registry current，再使用获批的精确 `npm create vite@9.1.1 frontend -- --template react-ts`，不能手写脚手架骨架或直接执行未固定的 `@latest`。
 
 ### Expected Features
 

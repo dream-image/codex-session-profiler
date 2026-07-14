@@ -29,13 +29,13 @@
 
 | Technology | Version | Purpose | Why Recommended |
 |------------|---------|---------|-----------------|
-| Rust | 1.97.0 | 本地采集器、阶段归类、API 服务 | 能可靠处理增量文件读取、并发事件流和本地数据；当前 SQLx 0.9 要求 Rust 1.94+ |
+| Rust | 1.96+（本机 1.96.0） | 本地采集器、阶段归类、API 服务 | 能可靠处理增量文件读取、并发事件流和本地数据；当前 SQLx 0.9 要求 Rust 1.94+ |
 | Tokio | 1.52.3 | 异步运行时 | 同时承载文件采集、周期校验、SQLite、HTTP 和 WebSocket；Axum 与 SQLx 的共同运行时 |
 | Axum | 0.8.9 | loopback HTTP API 与 WebSocket 推送 | 与 Tokio/Tower 原生组合；`ws` 功能已覆盖实时面板需求 |
 | SQLite + SQLx | SQLite bundled / SQLx 0.9.0 | session、阶段、采集游标与来源精度持久化 | 完全本地、无需守护数据库；SQLx 提供异步访问和迁移，适合 Rust 后端 |
 | React | 19.2.7 | 本地 Web 面板 | 用户指定 React；适合时间线和实时状态界面 |
-| TypeScript | 7.0.2 | 前端类型系统 | 对 session、阶段、WebSocket 事件使用判别联合，减少协议演进导致的 UI 错误 |
-| Vite | 8.1.4 | React SPA 脚手架与构建 | React 官方文档明确给出 Vite `react-ts` 脚手架；本项目不需要 SSR 或全栈框架 |
+| TypeScript | 6.0.3 | 前端类型系统 | `create-vite@9.1.1` exact `react-ts` 模板 range `~6.0.2` 的 approved lock 解析；对 session、阶段、WebSocket 事件使用判别联合 |
+| Vite | 8.1.4 | React SPA 脚手架与构建 | `create-vite@9.1.1` 模板 range 的 approved lock 解析版本；Oxlint range `^1.71.0` 解析为 1.74.0，产品运行时不需要 SSR 或全栈框架 |
 
 ### Event Source Decision
 
@@ -62,7 +62,7 @@
 | `chrono` | 0.4.45 | RFC3339 与 UTC 时间处理 | 解析 rollout 时间戳并统一落库为 UTC 毫秒 |
 | `uuid` | 1.23.5 | session/thread ID 校验 | 解析 Codex UUID，并为本地实体生成 ID |
 | `thiserror` / `anyhow` | 2.0.18 / 1.0.103 | 错误边界 | 库层使用 `thiserror`，二进制入口使用 `anyhow` 汇总启动错误 |
-| `futures-util` | 0.3.32 | WebSocket stream/sink | Axum WebSocket 读写分离时使用 |
+| `futures-util` | 0.3.32 | WebSocket stream/sink | Phase 2 才可作为 direct dependency；Phase 1 只允许 audited framework-transitive copy |
 | `zstd` | 0.13.3 | 历史 rollout 解压 | 读取 Codex 自动压缩的冷文件 `*.jsonl.zst`；活跃文件仍按 JSONL tail |
 | `opentelemetry-proto` / `prost` | 0.32.0 / 0.14.4 | OTLP/HTTP protobuf 接收 | 仅启用 `gen-tonic-messages,logs`，解析本地 `/v1/logs`，不引入完整 Collector |
 
@@ -84,7 +84,7 @@
 | rollout JSONL + 可选 OTel | app-server event stream | 仅当 profiler 自己启动并拥有 app-server 进程，或官方未来提供可订阅的 Desktop control socket |
 | Axum | Actix Web | 团队已有 Actix 代码和经验，且不需要与 Tokio/Tower 生态统一时 |
 | SQLx + SQLite | `rusqlite` | 后端是同步 CLI、没有 WebSocket/异步采集任务时 |
-| Vite React SPA | React Router framework / Next.js | 出现多路由、SSR、远程部署或服务端渲染需求时；当前本地单页不需要 |
+| Vite React SPA | React Router framework / Next.js | 产品出现多路由、SSR、远程部署或服务端渲染需求时；当前本地单页运行时不需要 |
 | `notify` + 周期 reconcile | 纯轮询 | 文件系统通知不可用或部署到非本地文件系统时 |
 | 自建轻量 OTLP/HTTP logs endpoint | 完整 OpenTelemetry Collector | 需要接收多种 signal、转发到外部后端或生产级队列时；首版本地单用户过重 |
 
@@ -119,12 +119,13 @@
 
 | Package A | Compatible With | Notes |
 |-----------|-----------------|-------|
-| Rust 1.97.0 | SQLx 0.9.0 | SQLx 0.9.0 的 MSRV 为 1.94.0 |
+| Rust 1.96+ | SQLx 0.9.0 | SQLx 0.9.0 的 MSRV 为 1.94.0；本机 1.96.0 满足要求 |
 | Axum 0.8.9 | Tokio 1.52.3, tower-http 0.7.0 | Axum `ws`；tower-http `fs,trace` |
 | SQLx 0.9.0 | SQLite bundled | 使用 `runtime-tokio,sqlite,migrate,macros,chrono,uuid`，无需系统 SQLite |
 | opentelemetry-proto 0.32.0 | prost 0.14.4 | 只启用 OTLP logs message 类型，不启用 tonic server |
 | React 19.2.7 | react-dom 19.2.7 | 由 create-vite 模板保持同版本 |
 | Vite 8.1.4 | `@vitejs/plugin-react` 6.0.3 | 当前 React 模板组合 |
+| TypeScript 6.0.3 | Oxlint 1.74.0 | `create-vite@9.1.1` exact `react-ts` template ranges 的 2026-07-14 approved lock resolution |
 | Vite 8.1.4 | Node 20.19+ / 22.12+ | 推荐 Node 24 LTS，避免非 LTS 奇数版本 |
 | Codex Desktop 26.707.71524 | codex-cli 0.144.2 rollout | 已在本机验证；上游格式按宽松解析与 fixtures 防漂移，不视为稳定第三方 API |
 

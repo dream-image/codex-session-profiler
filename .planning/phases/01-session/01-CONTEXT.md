@@ -67,7 +67,7 @@ No external specs — requirements fully captured in the references and decision
 
 ### Established Patterns
 - 后端必须使用 `cargo new --bin backend` 创建。
-- 前端必须使用 `npm create vite@latest frontend -- --template react-ts` 创建。
+- 前端必须先核验 current release，再使用获批的精确 `npm create vite@9.1.1 frontend -- --template react-ts` 创建；禁止手写 scaffold 或直接执行未固定的 `@latest`。
 - 数据流必须保持 `SourceAdapter → PrivacyProjector → NormalizedEvent → SingleWriterStore → Projection → Versioned API → React` 单向边界。
 
 ### Integration Points

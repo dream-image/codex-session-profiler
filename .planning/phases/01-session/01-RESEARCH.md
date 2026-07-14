@@ -78,7 +78,7 @@ Phase 1 应以一个真正可运行的 walking skeleton 落定长期边界：官
 ## Project Constraints (from AGENTS.md)
 
 - 后端必须是 Rust，前端必须是 React；首版只支持 macOS Codex Desktop，完全本地运行。
-- backend 必须先执行 cargo new --bin backend；frontend 必须先执行 npm create vite@latest frontend -- --template react-ts，不得手建脚手架。
+- backend 必须先执行 cargo new --bin backend；frontend 必须先核验 current release，再执行获批的精确 npm create vite@9.1.1 frontend -- --template react-ts，不得手建脚手架或直接执行未固定的 @latest。
 - 首阶段必须建立可扩展事件、adapter、存储、投影和 API 边界；后续不得绕过 SourceAdapter → PrivacyProjector → NormalizedEvent → SingleWriterStore → Projection → Versioned API → React。
 - rollout 是首版主来源；不直接依赖 state_5.sqlite，不复制 Codex 内部 Rust protocol crate。
 - 原始 payload、prompt、reasoning、代码、diff、命令、参数和工具输出不得进入 channel、SQLite、WAL、日志、错误文本或浏览器响应。
@@ -89,7 +89,7 @@ Phase 1 应以一个真正可运行的 walking skeleton 落定长期边界：官
 
 ### Discovery roots
 
-- CODEX_HOME 已设置时，Codex 当前实现要求该值存在且是目录，并 canonicalize；未设置时回退到 ~/.codex。[VERIFIED: https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/core/src/config/mod.rs#L4465-L4474]
+- CODEX_HOME 已设置时，Codex 当前实现要求该值存在且是目录，并 canonicalize；未设置时回退到 ~/.codex。[VERIFIED: https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/core/src/config/mod.rs#L4465-L4474] Profiler 为满足 D-06/MissingDirectory：选择 override 或 expanded fallback 后先形成 absolute normalized candidate；目录存在时 canonicalize，不存在时保留 candidate 作为 in-memory attempted display path 并发布 `MissingDirectory`，不得写入 SQLite/WAL。
 - 活动/未归档 rollout 位于 sessions/YYYY/MM/DD/rollout-*.jsonl[.zst]，归档 rollout 位于 archived_sessions；当前读取器同时支持 .jsonl 与 .jsonl.zst。[VERIFIED: https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/rollout/src/list.rs#L420-L421 + compression.rs]
 - 当前本机 codex-cli 0.144.2 样本的外层只有 timestamp、type、payload；session_meta payload 含 id/session_id/timestamp 等元数据但无 title；user_message payload 才含 message。[VERIFIED: local metadata-only inspection, 2026-07-14]
 
@@ -119,12 +119,12 @@ SafeTitle 推荐：构造入口按来源命名且不提供通用 raw-string 构�
 
 | Library | Version | Published | Purpose | Provenance |
 |---------|---------|-----------|---------|------------|
-| Rust / Cargo | local 1.96.0 | 2026-05-25 toolchain | 后端与官方脚手架 | [VERIFIED: local toolchain] |
+| Rust / Cargo | 1.96+（local 1.96.0） | 2026-05-25 toolchain | 后端与官方脚手架 | [VERIFIED: local toolchain] |
 | tokio | 1.52.3 | 2026-05-08 | runtime、fs、net、sync、spawn_blocking | [VERIFIED: crates.io + docs.rs] |
 | axum | 0.8.9 | 2026-04-14 | loopback REST 和同源应用服务 | [VERIFIED: crates.io + https://docs.rs/axum/0.8.9/axum/serve/fn.serve.html] |
 | SQLx / SQLite | 0.9.0 | 2026-05-21 | migrations、事务、参数化查询、读池 | [VERIFIED: crates.io + https://docs.rs/sqlx/0.9.0/sqlx/sqlite/] |
 | React / react-dom | 19.2.7 | registry current | session 目录 UI | [VERIFIED: npm registry + https://react.dev/learn/build-a-react-app-from-scratch] |
-| Vite / create-vite | 8.1.4 / 9.1.1 | 2026-07-09 / 2026-06-30 | 官方 react-ts 脚手架与静态构建 | [VERIFIED: npm registry + https://vite.dev/guide/] |
+| Vite / create-vite | 8.1.4 / 9.1.1 | 2026-07-09 / 2026-06-30 | 官方 react-ts 脚手架与静态构建；exact template ranges 为 TypeScript `~6.0.2` 与 Oxlint `^1.71.0`，2026-07-14 approved lock 解析为 6.0.3/1.74.0 | [VERIFIED: npm registry + exact create-vite tarball + package-lock-only resolution + https://vite.dev/guide/] |
 
 SQLx 0.9.0 的 rust-version 是 1.94.0，本机 1.96.0 满足要求。[VERIFIED: crates.io API]
 Vite 当前要求 Node 20.19+ 或 22.12+，本机 Node 26.4.0 满足版本下限。[VERIFIED: https://vite.dev/guide/ + local runtime]
@@ -146,7 +146,7 @@ Vite 当前要求 Node 20.19+ 或 22.12+，本机 Node 26.4.0 满足版本下限
 
 ### Explicitly defer
 
-notify、futures-util、opentelemetry-proto、prost 不应在 Phase 1 安装；它们分别属于 Phase 2 实时 tail/SSE 和 Phase 3 OTLP。前端不加 Router、状态库、组件库或测试库；使用 React state、native fetch、CSS 和 scaffold 自带 lint/build。
+notify、opentelemetry-proto、prost 不应出现在 Phase 1 resolved graph；`futures-util` 不得是 root direct dependency，但 Axum/Tower 的 audited transitive dependency 允许保留。这四个包都不得被 Phase 1 为实时 tail/SSE/OTLP 功能主动引入，相关直接依赖分别留到 Phase 2/3。前端不加 Router、状态库、组件库或测试库；使用 React state、native fetch、CSS 和 scaffold 自带 lint/build。
 
 ### Scaffold and install order
 
@@ -154,10 +154,10 @@ notify、futures-util、opentelemetry-proto、prost 不应在 Phase 1 安装；�
 
 ~~~bash
 cargo new --bin backend
-npm create vite@latest frontend -- --template react-ts
+npm create vite@9.1.1 frontend -- --template react-ts
 ~~~
 
-之后在 frontend 执行 npm install 生成锁文件；Rust 依赖用 cargo add 写入已由 Cargo 生成的 manifest。不要手写 Cargo.toml、frontend/package.json、vite.config 或初始 src 骨架。
+之后在 frontend 先执行 `npm install --package-lock-only --ignore-scripts` 生成候选锁文件，核对 exact graph 通过后才执行 `npm ci --ignore-scripts`；Rust 依赖用 cargo add 写入已由 Cargo 生成的 manifest。不要手写 Cargo.toml、frontend/package.json、vite.config 或初始 src 骨架。
 
 ## Package Legitimacy Audit
 
@@ -185,18 +185,14 @@ npm create vite@latest frontend -- --template react-ts
 |---------|---------|------------------|-------------|---------|-------------|
 | create-vite | 9.1.1 | 637K | vitejs/vite | SUS: too-new | Required official scaffold; human verification checkpoint |
 | react / react-dom | 19.2.7 | 153M / 121M | facebook/react | OK | Approved |
+| @types/node | 24.13.3 | registry + candidate lock verified | DefinitelyTyped/DefinitelyTyped | OK | Template range `^24.13.2`; approved lock resolution |
+| @types/react / @types/react-dom | 19.2.17 / 19.2.3 | 113M / 92.8M | DefinitelyTyped/DefinitelyTyped | OK | Approved |
 | vite | 8.1.4 | 129M | vitejs/vite | SUS: too-new | Scaffold-owned; human verification checkpoint |
 | @vitejs/plugin-react | 6.0.3 | 58.7M | vitejs/vite-plugin-react | SUS: too-new | Scaffold-owned; human verification checkpoint |
-| typescript | 7.0.2 | 226M | microsoft/TypeScript | SUS: too-new | Scaffold-owned; human verification checkpoint |
-| eslint | 10.7.0 | 141M | eslint/eslint | SUS: too-new | Scaffold-owned; human verification checkpoint |
-| @eslint/js | 10.0.1 | 127M | eslint/eslint | OK | Approved |
-| eslint-plugin-react-hooks | 7.1.1 | 74.7M | facebook/react | OK | Approved |
-| eslint-plugin-react-refresh | 0.5.3 | 41.7M | ArnaudBarre/eslint-plugin-react-refresh | SUS: too-new | Scaffold-owned; human verification checkpoint |
-| globals | 17.7.0 | 204M | sindresorhus/globals | SUS: too-new | Scaffold-owned; human verification checkpoint |
-| typescript-eslint | 8.64.0 | 79.8M | typescript-eslint/typescript-eslint | SUS: too-new | Scaffold-owned; human verification checkpoint |
-| @types/react / @types/react-dom | 19.2.17 / 19.2.3 | 113M / 92.8M | DefinitelyTyped | OK | Approved |
+| oxlint | 1.74.0 | registry + candidate lock verified | oxc-project/oxc | SUS: too-new | Template range `^1.71.0`; human verification checkpoint |
+| typescript | 6.0.3 | registry + candidate lock verified | microsoft/TypeScript | SUS: too-new | Template range `~6.0.2`; human verification checkpoint |
 
-Gate 执行于 2026-07-14；无 SLOP 包。npm view 未报告上述 direct packages 的 postinstall。SUS 均由发布过新启发式触发，不改变用户锁定的 official latest scaffold；planner 必须在执行 scaffold 前加入 checkpoint:human-verify，核对包名、官方 repo、lockfile 和 postinstall。
+Gate 刷新于 2026-07-14；无 SLOP 包。`create-vite@9.1.1` exact tarball 的 `template-react-ts/package.json` 已核对为：scripts `dev=vite`, `build=tsc -b && vite build`, `lint=oxlint`, `preview=vite preview`；ranges `react/react-dom ^19.2.7`, `@types/node ^24.13.2`, `@types/react ^19.2.17`, `@types/react-dom ^19.2.3`, `@vitejs/plugin-react ^6.0.3`, `oxlint ^1.71.0`, `typescript ~6.0.2`, `vite ^8.1.1`。临时 `npm install --package-lock-only --ignore-scripts` 解析的 approved direct graph 为 React/React DOM 19.2.7、@types/node 24.13.3、@types/react 19.2.17、@types/react-dom 19.2.3、plugin-react 6.0.3、Oxlint 1.74.0、TypeScript 6.0.3、Vite 8.1.4。真实项目先以 package-lock-only 重现并核对 exact versions/integrities、`resolved == dist.tarball`、normalized official repository exact equality 和无 lifecycle，通过后才 `npm ci --ignore-scripts`；任何漂移必须重新人工批准。
 
 ## Architecture Patterns
 
@@ -281,7 +277,7 @@ NormalizedEvent 是版本化事实；session_catalog 是 projection。事实幂�
 
 一个专用 SqliteConnection 由 writer actor 独占；read-only pool 只查询。SQLite WAL 允许 reader 与 writer 并发，但仍只有一个 writer，因此 actor 与 SQLite 模型一致。[CITED: https://sqlite.org/wal.html]
 
-DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的 projection → 删除 session 的 normalized events → revision + 1 → commit。ClearAll 必须先 INSERT OR IGNORE SELECT 所有现有 source ids 到 ignored_sessions，再清空 projection/events 并递增 revision。commit 后才返回 API 成功；随后执行 WAL TRUNCATE checkpoint。PRAGMA foreign_keys=ON、busy_timeout、journal_mode=WAL、secure_delete=ON 必须在连接配置中显式设置。[CITED: SQLite WAL/foreign key/secure_delete docs]
+DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的 projection → 删除 session 的 normalized events → revision + 1 → commit。ClearAll 在 scanner quiescent 后先 INSERT OR IGNORE SELECT 所有完整 generation 已知 source ids 到 ignored_sessions，再清空 projection/events、推进 generation fence 并递增 revision。每个 Ingest transaction 都必须重新查询 ignored_sessions；不能信任 scanner 预读的 ignore 集合。commit 后才返回 API 成功；随后执行 WAL TRUNCATE checkpoint。PRAGMA foreign_keys=ON、busy_timeout、journal_mode=WAL、secure_delete=ON 必须在连接配置中显式设置。[CITED: SQLite WAL/foreign key/secure_delete docs]
 
 ### Pattern 4: Versioned, minimal API
 
@@ -289,14 +285,12 @@ DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的
 
 | Method | Path | Response/request allowlist |
 |--------|------|----------------------------|
-| GET | /api/v1/bootstrap | resolvedCodexHome、scan state/count、revision、运行时 CSRF token |
-| GET | /api/v1/sessions | recordId、shortId、displayTitle、hasExplicitTitle、createdAt、updatedAt、archived；displayTitle 只可能是 SafeTitle 或日期时间+短 ID |
-| DELETE | /api/v1/sessions/:recordId | 不接收/返回 source session id |
-| POST | /api/v1/sessions/clear | JSON body confirmation 必须精确等于“清空” |
-| GET | /api/v1/ignored | ignoredId、shortId、ignoredAt；不返回旧标题 |
-| POST | /api/v1/ignored/:ignoredId/restore | 删除 marker 后触发重扫 |
+| GET | /api/v1/catalog | 单个 atomic envelope：scan/count、sorted sessions、ignored records、revision 由一个 SQLite read transaction 产生；resolvedCodexHome 从 in-memory config 附加，运行时 CSRF token 从 process state 附加 |
+| DELETE | /api/v1/sessions/{recordId} | Axum 0.8 brace template；local recordId path + exact JSON `{}`；不接收/返回 source session id |
+| POST | /api/v1/sessions/clear | bounded JSON 只含 confirmation/expectedRevision/expectedCount，confirmation 必须精确等于“清空” |
+| POST | /api/v1/ignored/{ignoredId}/restore | Axum 0.8 brace template；local ignoredId path + exact JSON `{}`；删除 marker 后触发重扫 |
 
-所有 mutation 要求 X-Codex-Profiler-Token；不配置 CORS；校验 Host 和 Origin 与实际 127.0.0.1:port 完全匹配。前端只持有本地 recordId，不接触完整 source id。
+所有 mutation 要求 X-Codex-Profiler-Token 与 `Content-Type: application/json`；不配置 CORS；校验 Host 和浏览器产生的 Origin 与实际 127.0.0.1:port 完全匹配。前端只持有本地 recordId/ignoredId，不接触完整 source id。
 
 ### Pattern 5: Loopback listener ownership
 
@@ -304,7 +298,7 @@ DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的
 
 ### Pattern 6: Scan snapshot plus temporary polling
 
-扫描状态为 Resolving → Enumerating → Scanning → Complete/typed empty/error。每提交一个小批次更新 discovered/examined/revision。React 仅在非终态时每 500ms 拉取 snapshot，终态立即停止；Phase 2 加 SSE 时复用同一 revision，不改目录 DTO。
+扫描状态为 Resolving → Enumerating → Scanning → Complete/typed empty/error。writer 分配并持久化单调 generation；每个 candidate/progress/terminal command 都带 generation，旧 generation 无副作用。active generation 中的新 rescan 请求必须等待下一次完整 generation 的 terminal commit。每提交一个小批次更新 discovered/examined/revision。React 仅在非终态时每 500ms 拉取 atomic catalog snapshot，终态立即停止；Phase 2 加 SSE 时复用同一 revision，不改目录 DTO。
 
 ### Anti-Patterns to Avoid
 
@@ -348,10 +342,12 @@ impl SafeTitle {
             .collect::<String>();
         let normalized = scrubbed.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut chars = normalized.chars();
-        let mut title = chars.by_ref().take(120).collect::<String>();
-        if chars.next().is_some() {
-            title.push('…');
-        }
+        let first_120 = chars.by_ref().take(120).collect::<String>();
+        let title = if chars.next().is_some() {
+            first_120.chars().take(119).chain(std::iter::once('…')).collect()
+        } else {
+            first_120
+        };
         (!title.is_empty()).then_some(Self(title))
     }
 }
@@ -397,7 +393,7 @@ async fn bind_loopback(start: u16) -> std::io::Result<tokio::net::TcpListener> {
 ### Pitfall 3: 删除后扫描再次导入
 
 **What goes wrong:** 用户认为删除成功，重启后记录恢复。  
-**How to avoid:** ignore marker 与删除同事务；scanner 在投影前查询 ignore set；restore 是唯一移除 marker 的路径。  
+**How to avoid:** ignore marker 与删除同事务；每个 writer Ingest transaction 重新查询 ignore；clear 在 scanner quiescent 后建立完整 ignore set；restore 是唯一移除 marker 的路径且等待下一 full generation。
 **Warning signs:** ignored_sessions 保存 title，或 clear 先 delete 后枚举 id。
 
 ### Pitfall 4: 源文件被误删
@@ -475,10 +471,10 @@ No missing blocking dependency. 本机 Node 26 不是 Vite 文档列出的最低
 
 | Property | Value |
 |----------|-------|
-| Framework | Rust built-in libtest via cargo test；frontend 使用 scaffold 的 eslint + tsc/vite build |
+| Framework | Rust built-in libtest via cargo test；frontend 使用 scaffold 的 Oxlint + tsc/vite build；framework-free smoke controller checks |
 | Config file | none — Cargo/Vite scaffold provides defaults; Wave 0 adds backend integration tests only |
-| Quick run command | cargo test --manifest-path backend/Cargo.toml privacy -- --test-threads=1 |
-| Full suite command | cargo test --manifest-path backend/Cargo.toml && npm --prefix frontend run lint && npm --prefix frontend run build |
+| Quick run command | `cargo test --manifest-path backend/Cargo.toml --lib privacy::tests::safe_title_accepts_explicit_thread_name -- --exact --test-threads=1`（先以 `--list` 断言符号存在） |
+| Full suite command | `cargo test --manifest-path backend/Cargo.toml && npm --prefix frontend run lint && npm --prefix frontend run build && scripts/smoke-e2e all` |
 
 [VERIFIED: https://doc.rust-lang.org/cargo/commands/cargo-test.html]
 
@@ -490,7 +486,7 @@ No missing blocking dependency. 本机 Node 26 不是 Vite 文档列出的最低
 | HIST-03 | delete/clear 原子写 ignore、重扫不恢复、restore 显式恢复、源文件不变 | integration | cargo test --manifest-path backend/Cargo.toml --test record_management | ❌ Wave 0 |
 | PRIV-01 | 合成敏感正文不出现在标题、channel capture、DB/WAL 查询、logs capture、API JSON；短 prompt 也必须走日期时间+短 ID fallback | integration/security | cargo test --manifest-path backend/Cargo.toml --test privacy_boundary -- --test-threads=1 | ❌ Wave 0 |
 | PRIV-02 | listener 只绑定 127.0.0.1；Host/Origin/CSRF 拒绝；无 CORS | integration/security | cargo test --manifest-path backend/Cargo.toml --test loopback_server | ❌ Wave 0 |
-| D-05/D-07 | UI 在 scanning 时轮询并增量渲染，终态停止 | build + manual smoke | npm --prefix frontend run build | ❌ scaffold not created |
+| D-05/D-07 | UI 在 scanning 时轮询并增量渲染，终态停止 | controlled behavior smoke + build | `scripts/smoke-e2e frontend-behavior` | ❌ scaffold not created |
 | D-09/D-11 | 单删确认显示 title/shortId，清空要求精确输入“清空” | manual UAT | browser UAT | manual-only: interaction wording |
 
 ### Sampling Rate
@@ -502,7 +498,7 @@ No missing blocking dependency. 本机 Node 26 不是 Vite 文档列出的最低
 ### Wave 0 Gaps
 
 - [ ] backend/src/lib.rs — thin binary 与可测试模块边界
-- [ ] backend/tests/fixtures/codex_home/ — 全合成 plain/zstd/session_index fixtures，含显式标题、无标题和短 prompt canary
+- [ ] backend/tests/support/mod.rs — 在每个 temp root 运行时生成 plain/zstd/session_index fixtures，含显式标题、无标题和短 prompt canary；不提交 fixture data files
 - [ ] backend/tests/catalog_discovery.rs — SRC-01
 - [ ] backend/tests/record_management.rs — HIST-03
 - [ ] backend/tests/privacy_boundary.rs — PRIV-01，包含 canary secrets 并扫描 DB/API/log capture
