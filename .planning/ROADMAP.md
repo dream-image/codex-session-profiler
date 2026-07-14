@@ -207,8 +207,14 @@ Plans:
   3. 用户选择片段后可以查看类型、起止时间、耗时、状态、证据等级和数据来源。
   4. 用户可以从历史列表重新打开 session，并看到与其完成时一致的完整时间线和阶段汇总。
 
-**Plans**: TBD
+**Plans**: 0/3 plans executed
 **UI hint**: yes
+
+Plans:
+
+- [ ] 05-01-PLAN.md — 历史分析 API 与时间线字段
+- [ ] 05-02-PLAN.md — 交互时间线、跟随、暂停与缩放
+- [ ] 05-03-PLAN.md — 全量验证与 v1 需求审计
 
 ## Progress
 
