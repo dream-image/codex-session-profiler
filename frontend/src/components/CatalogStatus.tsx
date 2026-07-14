@@ -13,10 +13,10 @@ const phaseLabels: Record<ScanState['state'], string> = {
 
 type CatalogStatusProps = {
   snapshot: CatalogSnapshot
-  otlpStatus: OtlpStatus | null
-  otlpPending: boolean
-  otlpError: string | null
-  onToggleOtlp: (enabled: boolean) => Promise<void>
+  otlpStatus?: OtlpStatus | null
+  otlpPending?: boolean
+  otlpError?: string | null
+  onToggleOtlp?: (enabled: boolean) => Promise<void>
 }
 
 const healthLabels: Record<SourceHealth['status'], string> = {
@@ -48,10 +48,10 @@ const otlpLabels: Record<OtlpStatus['status'], string> = {
 
 export function CatalogStatus({
   snapshot,
-  otlpStatus,
-  otlpPending,
-  otlpError,
-  onToggleOtlp,
+  otlpStatus = null,
+  otlpPending = false,
+  otlpError = null,
+  onToggleOtlp = async () => {},
 }: CatalogStatusProps) {
   const { scan } = snapshot
 
