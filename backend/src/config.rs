@@ -1,5 +1,5 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -34,9 +34,19 @@ impl AppConfig {
 }
 
 pub fn resolve_codex_home() -> Result<PathBuf> {
-    let candidate = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+    resolve_codex_home_from(
+        env::var_os("CODEX_HOME").map(PathBuf::from),
+        dirs::home_dir(),
+    )
+}
+
+#[doc(hidden)]
+pub fn resolve_codex_home_from(
+    override_path: Option<PathBuf>,
+    home_dir: Option<PathBuf>,
+) -> Result<PathBuf> {
+    let candidate = override_path
+        .or_else(|| home_dir.map(|home| home.join(".codex")))
         .context("unable to resolve CODEX_HOME")?;
     resolve_existing_or_absolute(candidate)
 }
@@ -57,7 +67,7 @@ pub fn resolve_static_root() -> Result<PathBuf> {
 }
 
 fn resolve_existing_or_absolute(path: PathBuf) -> Result<PathBuf> {
-    if path.exists() {
+    if path.is_dir() {
         path.canonicalize()
             .context("unable to canonicalize CODEX_HOME")
     } else {
@@ -66,12 +76,30 @@ fn resolve_existing_or_absolute(path: PathBuf) -> Result<PathBuf> {
 }
 
 fn absolute_path(path: PathBuf) -> Result<PathBuf> {
-    if path.is_absolute() {
-        return Ok(path);
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        env::current_dir()
+            .context("unable to resolve current directory")?
+            .join(path)
+    };
+    Ok(normalize_absolute_path(&absolute))
+}
+
+fn normalize_absolute_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(value) => normalized.push(value),
+        }
     }
-    Ok(env::current_dir()
-        .context("unable to resolve current directory")?
-        .join(path))
+    normalized
 }
 
 pub fn database_path(data_dir: &Path) -> PathBuf {

@@ -2,19 +2,17 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use tower_http::services::ServeDir;
 
 use crate::api::security::ProcessSecurityState;
 use crate::api::{ApiState, api_router};
 use crate::config::{AppConfig, database_path};
-use crate::domain::session::{ScanGeneration, ScanProgress, ScanState};
 use crate::source::codex_catalog::CodexCatalogAdapter;
 use crate::source::{
-    CatalogScanHandle, CatalogScannerOwner, SafeEventSink, ScanReason, SourceAdapter,
-    SourceAdapterError, spawn_catalog_scanner_owner,
+    CatalogScanHandle, CatalogScannerOwner, ScanReason, SourceAdapter,
+    spawn_managed_catalog_scanner_owner,
 };
-use crate::store::StoreHandle;
 use crate::store::queries::CatalogQuery;
 use crate::store::writer::{SingleWriter, spawn_single_writer};
 
@@ -37,7 +35,6 @@ pub struct AppRuntime {
     _scanner_owner: CatalogScannerOwner,
     scan_handle: CatalogScanHandle,
     _browser_opener: Arc<dyn BrowserOpener>,
-    ingest_task: JoinHandle<()>,
     scan_task: JoinHandle<()>,
     server_task: JoinHandle<std::io::Result<()>>,
 }
@@ -61,7 +58,6 @@ impl AppRuntime {
 
 impl Drop for AppRuntime {
     fn drop(&mut self) {
-        self.ingest_task.abort();
         self.scan_task.abort();
         self.server_task.abort();
     }
@@ -69,6 +65,14 @@ impl Drop for AppRuntime {
 
 pub async fn start_app(config: AppConfig) -> Result<AppRuntime> {
     let adapter = Box::new(CodexCatalogAdapter::new(config.codex_home.clone()));
+    start_app_with(config, adapter, Arc::new(NoopBrowserOpener)).await
+}
+
+#[doc(hidden)]
+pub async fn start_app_with_adapter(
+    config: AppConfig,
+    adapter: Box<dyn SourceAdapter>,
+) -> Result<AppRuntime> {
     start_app_with(config, adapter, Arc::new(NoopBrowserOpener)).await
 }
 
@@ -92,16 +96,8 @@ async fn start_app_with(
         .await
         .context("unable to open catalog read side")?;
 
-    let (event_sender, event_receiver) = mpsc::channel(64);
-    let (ingested_sender, ingested_receiver) = watch::channel(IngestStatus::default());
-    let ingest_task = tokio::spawn(run_ingest(
-        event_receiver,
-        store.clone(),
-        generation,
-        ingested_sender,
-    ));
     let (scanner_owner, scan_handle) =
-        spawn_catalog_scanner_owner(adapter, SafeEventSink::new(event_sender));
+        spawn_managed_catalog_scanner_owner(adapter, store.clone(), Some(generation));
 
     let security = ProcessSecurityState::new();
     let state = ApiState::new(
@@ -118,23 +114,23 @@ async fn start_app_with(
     let local_addr = listener
         .local_addr()
         .context("unable to read listener address")?;
-    let server_task = tokio::spawn(axum::serve(listener, api_router(state)).into_future());
+    let service = api_router(state).fallback_service(
+        ServeDir::new(config.static_root.clone()).append_index_html_on_directories(true),
+    );
+    let server_task = tokio::spawn(axum::serve(listener, service).into_future());
     let url = format!("http://{local_addr}");
 
     if config.open_browser
         && let Err(error) = browser_opener.open(&url)
     {
         server_task.abort();
-        ingest_task.abort();
         return Err(error).context("unable to open browser");
     }
 
-    let scan_task = tokio::spawn(run_startup_scan(
-        scan_handle.clone(),
-        store,
-        generation,
-        ingested_receiver,
-    ));
+    let startup_handle = scan_handle.clone();
+    let scan_task = tokio::spawn(async move {
+        let _ = startup_handle.request(ScanReason::Startup).await;
+    });
 
     Ok(AppRuntime {
         local_addr,
@@ -143,108 +139,9 @@ async fn start_app_with(
         _scanner_owner: scanner_owner,
         scan_handle,
         _browser_opener: browser_opener,
-        ingest_task,
         scan_task,
         server_task,
     })
-}
-
-#[derive(Clone, Copy, Default)]
-struct IngestStatus {
-    committed: u64,
-    failed: bool,
-}
-
-async fn run_ingest(
-    mut receiver: mpsc::Receiver<crate::domain::normalized_event::NormalizedEvent>,
-    store: StoreHandle,
-    generation: ScanGeneration,
-    status: watch::Sender<IngestStatus>,
-) {
-    let mut committed = 0_u64;
-    while let Some(event) = receiver.recv().await {
-        if store.ingest(generation, event).await.is_err() {
-            status.send_replace(IngestStatus {
-                committed,
-                failed: true,
-            });
-            return;
-        }
-        committed = committed.saturating_add(1);
-        status.send_replace(IngestStatus {
-            committed,
-            failed: false,
-        });
-    }
-}
-
-async fn run_startup_scan(
-    scan_handle: CatalogScanHandle,
-    store: StoreHandle,
-    generation: ScanGeneration,
-    mut ingested: watch::Receiver<IngestStatus>,
-) {
-    let result = scan_handle.request(ScanReason::Startup).await;
-    let state = match result {
-        Ok(progress) => {
-            if wait_for_ingest(&mut ingested, progress.discovered)
-                .await
-                .is_err()
-            {
-                return;
-            }
-            if progress.discovered == 0 {
-                ScanState::NoSessions {
-                    generation,
-                    progress,
-                }
-            } else {
-                ScanState::Complete {
-                    generation,
-                    progress,
-                }
-            }
-        }
-        Err(error) => terminal_error_state(error, generation),
-    };
-    let _ = store.complete_scan(generation, state).await;
-}
-
-async fn wait_for_ingest(
-    ingested: &mut watch::Receiver<IngestStatus>,
-    expected: u64,
-) -> Result<(), ()> {
-    loop {
-        let status = *ingested.borrow_and_update();
-        if status.failed {
-            return Err(());
-        }
-        if status.committed >= expected {
-            return Ok(());
-        }
-        ingested.changed().await.map_err(|_| ())?;
-    }
-}
-
-fn terminal_error_state(error: SourceAdapterError, generation: ScanGeneration) -> ScanState {
-    let progress = ScanProgress::default();
-    match error {
-        SourceAdapterError::MissingDirectory => ScanState::MissingDirectory {
-            generation,
-            progress,
-        },
-        SourceAdapterError::PermissionDenied => ScanState::PermissionDenied {
-            generation,
-            progress,
-        },
-        SourceAdapterError::IncompatibleFormat
-        | SourceAdapterError::Io
-        | SourceAdapterError::SinkClosed
-        | SourceAdapterError::OwnerStopped => ScanState::IncompatibleFormat {
-            generation,
-            progress,
-        },
-    }
 }
 
 #[cfg(test)]
@@ -257,6 +154,9 @@ mod tests {
     use tempfile::TempDir;
     use tokio::sync::oneshot;
 
+    use crate::domain::session::ScanProgress;
+    use crate::source::{SafeEventSink, SourceAdapterError};
+
     use super::*;
 
     #[tokio::test]
@@ -264,6 +164,7 @@ mod tests {
         let codex_home = TempDir::new().unwrap();
         let data_dir = TempDir::new().unwrap();
         let static_root = TempDir::new().unwrap();
+        std::fs::write(static_root.path().join("index.html"), "profiler shell").unwrap();
         let (entered_sender, entered_receiver) = oneshot::channel();
         let (release_sender, release_receiver) = oneshot::channel();
         let adapter = Box::new(BarrierAdapter {
@@ -283,23 +184,29 @@ mod tests {
             .unwrap();
         entered_receiver.await.unwrap();
         let address = runtime.local_addr();
-        let response = tokio::task::spawn_blocking(move || request_catalog(address))
-            .await
-            .unwrap();
+        let response =
+            tokio::task::spawn_blocking(move || request_path(address, "/api/v1/catalog"))
+                .await
+                .unwrap();
 
         assert!(response.starts_with("HTTP/1.1 200"));
-        assert!(response.contains("\"state\":\"resolving\""));
+        assert!(response.contains("\"state\":\"enumerating\""));
+        let page = tokio::task::spawn_blocking(move || request_path(address, "/"))
+            .await
+            .unwrap();
+        assert!(page.starts_with("HTTP/1.1 200"));
+        assert!(page.contains("profiler shell"));
         release_sender.send(()).unwrap();
     }
 
-    fn request_catalog(address: SocketAddr) -> String {
+    fn request_path(address: SocketAddr, path: &str) -> String {
         let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         write!(
             stream,
-            "GET /api/v1/catalog HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut response = String::new();

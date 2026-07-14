@@ -6,7 +6,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::domain::normalized_event::NormalizedEvent;
-use crate::domain::session::ScanProgress;
+use crate::domain::session::{ScanGeneration, ScanProgress, ScanState};
+use crate::store::StoreHandle;
 
 pub use crate::domain::session::ScanReason;
 
@@ -55,6 +56,7 @@ pub trait SourceAdapter: Send {
 
 struct ScanRequest {
     reason: ScanReason,
+    accepted: Option<oneshot::Sender<()>>,
     reply: oneshot::Sender<Result<ScanProgress, SourceAdapterError>>,
 }
 
@@ -65,12 +67,43 @@ pub struct CatalogScanHandle {
 
 impl CatalogScanHandle {
     pub async fn request(&self, reason: ScanReason) -> Result<ScanProgress, SourceAdapterError> {
+        self.enqueue(reason).await?.wait().await
+    }
+
+    #[doc(hidden)]
+    pub async fn enqueue(
+        &self,
+        reason: ScanReason,
+    ) -> Result<CatalogScanWaiter, SourceAdapterError> {
+        let (accepted, acceptance) = oneshot::channel();
         let (reply, response) = oneshot::channel();
         self.sender
-            .send(ScanRequest { reason, reply })
+            .send(ScanRequest {
+                reason,
+                accepted: Some(accepted),
+                reply,
+            })
             .await
             .map_err(|_| SourceAdapterError::OwnerStopped)?;
-        response
+        acceptance
+            .await
+            .map_err(|_| SourceAdapterError::OwnerStopped)?;
+        Ok(CatalogScanWaiter { response })
+    }
+
+    pub async fn rescan_and_wait(&self) -> Result<ScanProgress, SourceAdapterError> {
+        self.request(ScanReason::Rescan).await
+    }
+}
+
+#[doc(hidden)]
+pub struct CatalogScanWaiter {
+    response: oneshot::Receiver<Result<ScanProgress, SourceAdapterError>>,
+}
+
+impl CatalogScanWaiter {
+    pub async fn wait(self) -> Result<ScanProgress, SourceAdapterError> {
+        self.response
             .await
             .map_err(|_| SourceAdapterError::OwnerStopped)?
     }
@@ -93,10 +126,204 @@ pub fn spawn_catalog_scanner_owner(
     let (sender, mut receiver) = mpsc::channel::<ScanRequest>(8);
     let task = tokio::spawn(async move {
         while let Some(request) = receiver.recv().await {
+            let mut request = request;
+            accept_request(&mut request);
             let result = adapter.scan(request.reason, &sink).await;
             let _ = request.reply.send(result);
         }
     });
 
     (CatalogScannerOwner { task }, CatalogScanHandle { sender })
+}
+
+pub fn spawn_managed_catalog_scanner_owner(
+    mut adapter: Box<dyn SourceAdapter>,
+    store: StoreHandle,
+    initial_generation: Option<ScanGeneration>,
+) -> (CatalogScannerOwner, CatalogScanHandle) {
+    let (sender, mut receiver) = mpsc::channel::<ScanRequest>(8);
+    let task = tokio::spawn(async move {
+        let mut initial_generation = initial_generation;
+        let mut batch = receiver.recv().await.into_iter().collect::<Vec<_>>();
+        accept_requests(&mut batch);
+
+        while !batch.is_empty() {
+            let reason = batch[0].reason;
+            let current_waiters = batch
+                .drain(..)
+                .map(|request| request.reply)
+                .collect::<Vec<_>>();
+            let mut next_batch = Vec::new();
+            let generation = initial_generation.take();
+            let mut scan = Box::pin(run_managed_generation(
+                adapter.as_mut(),
+                store.clone(),
+                reason,
+                generation,
+            ));
+            let mut receiver_closed = false;
+
+            let result = loop {
+                if receiver_closed {
+                    break scan.await;
+                }
+                tokio::select! {
+                    result = &mut scan => break result,
+                    pending = receiver.recv() => {
+                        match pending {
+                            Some(mut pending) => {
+                                accept_request(&mut pending);
+                                next_batch.push(pending);
+                            }
+                            None => receiver_closed = true,
+                        }
+                    }
+                }
+            };
+
+            for reply in current_waiters {
+                let _ = reply.send(result);
+            }
+
+            if !next_batch.is_empty() {
+                batch = next_batch;
+            } else if receiver_closed {
+                break;
+            } else if let Some(mut next) = receiver.recv().await {
+                accept_request(&mut next);
+                batch.push(next);
+            }
+        }
+    });
+
+    (CatalogScannerOwner { task }, CatalogScanHandle { sender })
+}
+
+fn accept_requests(requests: &mut [ScanRequest]) {
+    for request in requests {
+        accept_request(request);
+    }
+}
+
+fn accept_request(request: &mut ScanRequest) {
+    if let Some(accepted) = request.accepted.take() {
+        let _ = accepted.send(());
+    }
+}
+
+async fn run_managed_generation(
+    adapter: &mut dyn SourceAdapter,
+    store: StoreHandle,
+    reason: ScanReason,
+    generation: Option<ScanGeneration>,
+) -> Result<ScanProgress, SourceAdapterError> {
+    let generation = match generation {
+        Some(generation) => generation,
+        None => store
+            .begin_scan(reason)
+            .await
+            .map_err(|_| SourceAdapterError::Io)?,
+    };
+    let empty = ScanProgress::default();
+    store
+        .update_scan_progress(
+            generation,
+            ScanState::Enumerating {
+                generation,
+                progress: empty,
+            },
+        )
+        .await
+        .map_err(|_| SourceAdapterError::Io)?;
+
+    let (sender, mut receiver) = mpsc::channel(32);
+    let sink = SafeEventSink::new(sender);
+    let mut scan = Box::pin(adapter.scan(reason, &sink));
+    let mut discovered = 0_u64;
+    let scan_result = loop {
+        tokio::select! {
+            result = &mut scan => break result,
+            event = receiver.recv() => {
+                let Some(event) = event else {
+                    break Err(SourceAdapterError::SinkClosed);
+                };
+                commit_candidate(&store, generation, event, &mut discovered).await?;
+            }
+        }
+    };
+    drop(scan);
+    drop(sink);
+    while let Ok(event) = receiver.try_recv() {
+        commit_candidate(&store, generation, event, &mut discovered).await?;
+    }
+
+    let progress = match scan_result {
+        Ok(progress) => ScanProgress {
+            examined: progress.examined.max(discovered),
+            discovered,
+        },
+        Err(_) => ScanProgress {
+            examined: discovered,
+            discovered,
+        },
+    };
+    let terminal = match scan_result {
+        Ok(_) if discovered == 0 => ScanState::NoSessions {
+            generation,
+            progress,
+        },
+        Ok(_) => ScanState::Complete {
+            generation,
+            progress,
+        },
+        Err(SourceAdapterError::MissingDirectory) => ScanState::MissingDirectory {
+            generation,
+            progress,
+        },
+        Err(SourceAdapterError::PermissionDenied) => ScanState::PermissionDenied {
+            generation,
+            progress,
+        },
+        Err(_) => ScanState::IncompatibleFormat {
+            generation,
+            progress,
+        },
+    };
+    store
+        .complete_scan(generation, terminal)
+        .await
+        .map_err(|_| SourceAdapterError::Io)?;
+
+    match scan_result {
+        Ok(_) => Ok(progress),
+        Err(error) => Err(error),
+    }
+}
+
+async fn commit_candidate(
+    store: &StoreHandle,
+    generation: ScanGeneration,
+    event: NormalizedEvent,
+    discovered: &mut u64,
+) -> Result<(), SourceAdapterError> {
+    store
+        .ingest(generation, event)
+        .await
+        .map_err(|_| SourceAdapterError::Io)?;
+    *discovered = discovered.saturating_add(1);
+    let progress = ScanProgress {
+        examined: *discovered,
+        discovered: *discovered,
+    };
+    store
+        .update_scan_progress(
+            generation,
+            ScanState::Scanning {
+                generation,
+                progress,
+            },
+        )
+        .await
+        .map_err(|_| SourceAdapterError::Io)?;
+    Ok(())
 }

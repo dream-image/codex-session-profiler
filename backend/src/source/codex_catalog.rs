@@ -1,7 +1,9 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -16,6 +18,8 @@ use crate::domain::session::ScanProgress;
 use crate::privacy::SafeTitle;
 use crate::source::{SafeEventSink, ScanReason, SourceAdapter, SourceAdapterError};
 
+const MAX_JSONL_LINE_BYTES: usize = 1024 * 1024;
+
 pub struct CodexCatalogAdapter {
     codex_home: PathBuf,
 }
@@ -26,22 +30,6 @@ impl CodexCatalogAdapter {
             codex_home: codex_home.into(),
         }
     }
-
-    fn collect_normalized_events(&self) -> Result<SafeScanBatch, SourceAdapterError> {
-        if !self.codex_home.is_dir() {
-            return Err(SourceAdapterError::MissingDirectory);
-        }
-
-        let titles = load_explicit_titles(&self.codex_home)?;
-        let rollout_paths = collect_rollout_paths(&self.codex_home)?;
-        let examined = u64::try_from(rollout_paths.len()).unwrap_or(u64::MAX);
-        let events = rollout_paths
-            .into_iter()
-            .filter_map(|path| read_rollout(&path, &titles).transpose())
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(SafeScanBatch { examined, events })
-    }
 }
 
 #[async_trait]
@@ -51,23 +39,62 @@ impl SourceAdapter for CodexCatalogAdapter {
         _reason: ScanReason,
         sink: &SafeEventSink,
     ) -> Result<ScanProgress, SourceAdapterError> {
-        let batch = self.collect_normalized_events()?;
-        let progress = ScanProgress {
-            examined: batch.examined,
-            discovered: u64::try_from(batch.events.len()).unwrap_or(u64::MAX),
-        };
+        let codex_home = self.codex_home.clone();
+        let plan = tokio::task::spawn_blocking(move || build_discovery_plan(&codex_home))
+            .await
+            .map_err(|_| SourceAdapterError::Io)??;
+        let examined = u64::try_from(plan.candidates.len()).unwrap_or(u64::MAX);
+        let mut discovered = 0_u64;
+        let mut permission_errors = 0_u64;
+        let mut incompatible_errors = 0_u64;
 
-        for event in batch.events {
-            sink.send(event).await?;
+        for candidate in plan.candidates {
+            let titles = plan.titles.clone();
+            match tokio::task::spawn_blocking(move || read_rollout(&candidate, &titles))
+                .await
+                .map_err(|_| SourceAdapterError::Io)?
+            {
+                Ok(Some(event)) => {
+                    sink.send(event).await?;
+                    discovered = discovered.saturating_add(1);
+                }
+                Ok(None) => {
+                    incompatible_errors = incompatible_errors.saturating_add(1);
+                }
+                Err(SourceAdapterError::PermissionDenied) => {
+                    permission_errors = permission_errors.saturating_add(1);
+                }
+                Err(_) => {
+                    incompatible_errors = incompatible_errors.saturating_add(1);
+                }
+            }
         }
 
-        Ok(progress)
+        if discovered == 0 && permission_errors > 0 {
+            return Err(SourceAdapterError::PermissionDenied);
+        }
+        if discovered == 0 && incompatible_errors > 0 {
+            return Err(SourceAdapterError::IncompatibleFormat);
+        }
+
+        Ok(ScanProgress {
+            examined,
+            discovered,
+        })
     }
 }
 
-struct SafeScanBatch {
-    examined: u64,
-    events: Vec<NormalizedEvent>,
+struct DiscoveryPlan {
+    titles: HashMap<SourceSessionId, SafeTitle>,
+    candidates: Vec<RolloutCandidate>,
+}
+
+#[derive(Clone)]
+struct RolloutCandidate {
+    path: PathBuf,
+    archived: bool,
+    compressed: bool,
+    modified: SystemTime,
 }
 
 #[derive(Deserialize)]
@@ -104,31 +131,52 @@ struct RawSessionMeta {
     timestamp: Option<String>,
 }
 
+fn build_discovery_plan(codex_home: &Path) -> Result<DiscoveryPlan, SourceAdapterError> {
+    let metadata = fs::metadata(codex_home).map_err(|error| map_root_error(&error))?;
+    if !metadata.is_dir() {
+        return Err(SourceAdapterError::MissingDirectory);
+    }
+
+    let titles = load_explicit_titles(codex_home)?;
+    let mut candidates = collect_active_candidates(codex_home)?;
+    candidates.extend(collect_archived_candidates(codex_home)?);
+    candidates.sort_by(|left, right| {
+        left.archived
+            .cmp(&right.archived)
+            .then_with(|| right.modified.cmp(&left.modified))
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    Ok(DiscoveryPlan { titles, candidates })
+}
+
 fn load_explicit_titles(
     codex_home: &Path,
 ) -> Result<HashMap<SourceSessionId, SafeTitle>, SourceAdapterError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .open(codex_home.join("session_index.jsonl"))
-    {
+    let index_path = codex_home.join("session_index.jsonl");
+    let metadata = match fs::symlink_metadata(&index_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(error) => return Err(map_io_error(&error)),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Ok(HashMap::new());
+    }
+    let file = match OpenOptions::new().read(true).open(index_path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
         Err(error) => return Err(map_io_error(&error)),
     };
     let mut titles = HashMap::new();
     let mut reader = BufReader::new(file);
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
-        line.clear();
-        if reader
-            .read_line(&mut line)
-            .map_err(|error| map_io_error(&error))?
-            == 0
-        {
-            break;
+        match read_bounded_line(&mut reader, &mut line).map_err(|error| map_io_error(&error))? {
+            BoundedLine::Eof => break,
+            BoundedLine::Oversized => continue,
+            BoundedLine::Line => {}
         }
-        let Ok(entry) = serde_json::from_str::<RawSessionIndexEntry>(&line) else {
+        let Ok(entry) = serde_json::from_slice::<RawSessionIndexEntry>(&line) else {
             continue;
         };
         let Some(source_session_id) = SourceSessionId::parse(&entry.id) else {
@@ -147,43 +195,57 @@ fn load_explicit_titles(
     Ok(titles)
 }
 
-fn collect_rollout_paths(codex_home: &Path) -> Result<Vec<PathBuf>, SourceAdapterError> {
+fn collect_active_candidates(
+    codex_home: &Path,
+) -> Result<Vec<RolloutCandidate>, SourceAdapterError> {
     let sessions = codex_home.join("sessions");
-    if !sessions.exists() {
+    if !is_real_directory(&sessions)? {
         return Ok(Vec::new());
     }
 
-    let mut paths = Vec::new();
-    for year in read_directories(&sessions)? {
-        for month in read_directories(&year)? {
-            for day in read_directories(&month)? {
-                for entry in fs::read_dir(day).map_err(|error| map_io_error(&error))? {
-                    let entry = entry.map_err(|error| map_io_error(&error))?;
-                    let file_type = entry.file_type().map_err(|error| map_io_error(&error))?;
-                    if !file_type.is_file() || file_type.is_symlink() {
-                        continue;
-                    }
-                    let file_name = entry.file_name();
-                    let Some(file_name) = file_name.to_str() else {
-                        continue;
-                    };
-                    if file_name.starts_with("rollout-") && file_name.ends_with(".jsonl") {
-                        paths.push(entry.path());
-                    }
-                }
+    let mut candidates = Vec::new();
+    for year in read_directories(&sessions, |name| numeric_component(name, 4))? {
+        for month in read_directories(&year, |name| numeric_component(name, 2))? {
+            for day in read_directories(&month, |name| numeric_component(name, 2))? {
+                collect_rollout_files(&day, false, &mut candidates)?;
             }
         }
     }
-    paths.sort();
-    Ok(paths)
+    Ok(candidates)
 }
 
-fn read_directories(parent: &Path) -> Result<Vec<PathBuf>, SourceAdapterError> {
+fn collect_archived_candidates(
+    codex_home: &Path,
+) -> Result<Vec<RolloutCandidate>, SourceAdapterError> {
+    let archived = codex_home.join("archived_sessions");
+    if !is_real_directory(&archived)? {
+        return Ok(Vec::new());
+    }
+    let mut candidates = Vec::new();
+    collect_rollout_files(&archived, true, &mut candidates)?;
+    Ok(candidates)
+}
+
+fn is_real_directory(path: &Path) -> Result<bool, SourceAdapterError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir() && !metadata.file_type().is_symlink()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(map_io_error(&error)),
+    }
+}
+
+fn read_directories(
+    parent: &Path,
+    accepts_name: impl Fn(&str) -> bool,
+) -> Result<Vec<PathBuf>, SourceAdapterError> {
     let mut directories = Vec::new();
     for entry in fs::read_dir(parent).map_err(|error| map_io_error(&error))? {
         let entry = entry.map_err(|error| map_io_error(&error))?;
         let file_type = entry.file_type().map_err(|error| map_io_error(&error))?;
-        if file_type.is_dir() && !file_type.is_symlink() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if file_type.is_dir() && !file_type.is_symlink() && accepts_name(&name) {
             directories.push(entry.path());
         }
     }
@@ -191,33 +253,77 @@ fn read_directories(parent: &Path) -> Result<Vec<PathBuf>, SourceAdapterError> {
     Ok(directories)
 }
 
+fn numeric_component(value: &str, length: usize) -> bool {
+    value.len() == length && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn collect_rollout_files(
+    directory: &Path,
+    archived: bool,
+    candidates: &mut Vec<RolloutCandidate>,
+) -> Result<(), SourceAdapterError> {
+    for entry in fs::read_dir(directory).map_err(|error| map_io_error(&error))? {
+        let entry = entry.map_err(|error| map_io_error(&error))?;
+        let file_type = entry.file_type().map_err(|error| map_io_error(&error))?;
+        if !file_type.is_file() || file_type.is_symlink() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            continue;
+        };
+        let compressed = file_name.ends_with(".jsonl.zst");
+        if !file_name.starts_with("rollout-") || !(compressed || file_name.ends_with(".jsonl")) {
+            continue;
+        }
+        let metadata = entry.metadata().map_err(|error| map_io_error(&error))?;
+        candidates.push(RolloutCandidate {
+            path: entry.path(),
+            archived,
+            compressed,
+            modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        });
+    }
+    Ok(())
+}
+
 fn read_rollout(
-    path: &Path,
+    candidate: &RolloutCandidate,
     titles: &HashMap<SourceSessionId, SafeTitle>,
 ) -> Result<Option<NormalizedEvent>, SourceAdapterError> {
-    let file = OpenOptions::new()
-        .read(true)
-        .open(path)
-        .map_err(|error| map_io_error(&error))?;
-    let mut reader = BufReader::new(file);
-    let mut line = String::new();
+    let metadata = fs::symlink_metadata(&candidate.path).map_err(|error| map_io_error(&error))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Ok(None);
+    }
+    let file = File::open(&candidate.path).map_err(|error| map_io_error(&error))?;
+    if candidate.compressed {
+        let decoder = zstd::stream::read::Decoder::new(file)
+            .map_err(|_| SourceAdapterError::IncompatibleFormat)?;
+        read_rollout_lines(BufReader::new(decoder), titles, candidate.archived)
+    } else {
+        read_rollout_lines(BufReader::new(file), titles, candidate.archived)
+    }
+}
 
+fn read_rollout_lines<R: BufRead>(
+    mut reader: R,
+    titles: &HashMap<SourceSessionId, SafeTitle>,
+    archived: bool,
+) -> Result<Option<NormalizedEvent>, SourceAdapterError> {
+    let mut line = Vec::new();
     loop {
-        line.clear();
-        if reader
-            .read_line(&mut line)
-            .map_err(|error| map_io_error(&error))?
-            == 0
-        {
-            return Ok(None);
+        match read_bounded_line(&mut reader, &mut line).map_err(|error| map_io_error(&error))? {
+            BoundedLine::Eof => return Ok(None),
+            BoundedLine::Oversized => continue,
+            BoundedLine::Line => {}
         }
-        let Ok(envelope_kind) = serde_json::from_str::<RawEnvelopeKind>(&line) else {
+        let Ok(envelope_kind) = serde_json::from_slice::<RawEnvelopeKind>(&line) else {
             continue;
         };
         if envelope_kind.kind != RawEventKind::SessionMeta {
             continue;
         }
-        let Ok(envelope) = serde_json::from_str::<RawSessionMetaEnvelope>(&line) else {
+        let Ok(envelope) = serde_json::from_slice::<RawSessionMetaEnvelope>(&line) else {
             continue;
         };
         let Some(source_session_id) = SourceSessionId::parse(&envelope.payload.id) else {
@@ -233,7 +339,7 @@ fn read_rollout(
             continue;
         };
         let source_revision = u64::try_from(occurred_at_ms).unwrap_or_default();
-        let event = NormalizedEvent::V1(NormalizedEventV1 {
+        return Ok(Some(NormalizedEvent::V1(NormalizedEventV1 {
             schema_version: NORMALIZED_EVENT_SCHEMA_V1,
             source_kind: SourceKind::CodexDesktop,
             event_kind: EventKind::SessionObserved,
@@ -241,11 +347,56 @@ fn read_rollout(
             source_revision,
             occurred_at_ms,
             observed_at_ms: Utc::now().timestamp_millis(),
-            archived: false,
+            archived,
             safe_title: titles.get(&source_session_id).cloned(),
-        });
+        })));
+    }
+}
 
-        return Ok(Some(event));
+enum BoundedLine {
+    Eof,
+    Line,
+    Oversized,
+}
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, output: &mut Vec<u8>) -> io::Result<BoundedLine> {
+    output.clear();
+    let mut oversized = false;
+    let mut consumed_any = false;
+
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(if !consumed_any {
+                BoundedLine::Eof
+            } else if oversized {
+                BoundedLine::Oversized
+            } else {
+                BoundedLine::Line
+            });
+        }
+        let chunk_len = available
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(available.len(), |position| position + 1);
+        let ends_line = available.get(chunk_len.saturating_sub(1)) == Some(&b'\n');
+        if !oversized {
+            if output.len().saturating_add(chunk_len) > MAX_JSONL_LINE_BYTES {
+                oversized = true;
+                output.clear();
+            } else {
+                output.extend_from_slice(&available[..chunk_len]);
+            }
+        }
+        reader.consume(chunk_len);
+        consumed_any = true;
+        if ends_line {
+            return Ok(if oversized {
+                BoundedLine::Oversized
+            } else {
+                BoundedLine::Line
+            });
+        }
     }
 }
 
@@ -255,11 +406,41 @@ fn parse_timestamp(value: &str) -> Option<i64> {
         .map(|timestamp| timestamp.timestamp_millis())
 }
 
-fn map_io_error(error: &std::io::Error) -> SourceAdapterError {
+fn map_root_error(error: &io::Error) -> SourceAdapterError {
     match error.kind() {
-        std::io::ErrorKind::NotFound => SourceAdapterError::MissingDirectory,
-        std::io::ErrorKind::PermissionDenied => SourceAdapterError::PermissionDenied,
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            SourceAdapterError::MissingDirectory
+        }
+        io::ErrorKind::PermissionDenied => SourceAdapterError::PermissionDenied,
         _ => SourceAdapterError::Io,
+    }
+}
+
+fn map_io_error(error: &io::Error) -> SourceAdapterError {
+    match error.kind() {
+        io::ErrorKind::NotFound => SourceAdapterError::IncompatibleFormat,
+        io::ErrorKind::PermissionDenied => SourceAdapterError::PermissionDenied,
+        _ => SourceAdapterError::Io,
+    }
+}
+
+impl PartialEq for RolloutCandidate {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Eq for RolloutCandidate {}
+
+impl PartialOrd for RolloutCandidate {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RolloutCandidate {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.path.cmp(&other.path)
     }
 }
 

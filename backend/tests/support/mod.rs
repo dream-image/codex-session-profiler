@@ -1,6 +1,8 @@
+#![allow(dead_code)]
+
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -437,4 +439,115 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+pub struct CatalogSourceFixture {
+    root: TempDir,
+}
+
+impl CatalogSourceFixture {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            root: Builder::new().prefix("codex-profiler-catalog-").tempdir()?,
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        self.root.path()
+    }
+
+    pub fn append_title(&self, id: &str, title: &str) -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.path().join("session_index.jsonl"))?;
+        serde_json::to_writer(
+            &mut file,
+            &json!({
+                "id": id,
+                "thread_name": title,
+                "updated_at": "2026-07-14T12:00:01.000Z"
+            }),
+        )?;
+        file.write_all(b"\n")
+    }
+
+    pub fn write_active(
+        &self,
+        id: &str,
+        timestamp: &str,
+        prompt: Option<&str>,
+    ) -> io::Result<PathBuf> {
+        let directory = self.root.path().join("sessions/2026/07/14");
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("rollout-{timestamp}-{id}.jsonl"));
+        write_rollout(&path, id, timestamp, prompt, false)?;
+        Ok(path)
+    }
+
+    pub fn write_archived_zstd(&self, id: &str, timestamp: &str) -> io::Result<PathBuf> {
+        let directory = self.root.path().join("archived_sessions");
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("rollout-{timestamp}-{id}.jsonl.zst"));
+        write_rollout(&path, id, timestamp, None, true)?;
+        Ok(path)
+    }
+
+    pub fn write_invalid_active(&self, name: &str) -> io::Result<PathBuf> {
+        let directory = self.root.path().join("sessions/2026/07/14");
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("rollout-{name}.jsonl"));
+        fs::write(&path, b"not-json\n")?;
+        Ok(path)
+    }
+
+    pub fn write_oversized_active(&self, name: &str) -> io::Result<PathBuf> {
+        let directory = self.root.path().join("sessions/2026/07/14");
+        fs::create_dir_all(&directory)?;
+        let path = directory.join(format!("rollout-{name}.jsonl"));
+        let mut file = File::create(&path)?;
+        file.write_all(&vec![b'x'; 1024 * 1024 + 1])?;
+        file.write_all(b"\n")?;
+        Ok(path)
+    }
+}
+
+fn write_rollout(
+    path: &Path,
+    id: &str,
+    timestamp: &str,
+    prompt: Option<&str>,
+    compressed: bool,
+) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    serde_json::to_writer(
+        &mut bytes,
+        &json!({
+            "timestamp": timestamp,
+            "type": "session_meta",
+            "payload": { "id": id, "timestamp": timestamp }
+        }),
+    )?;
+    bytes.push(b'\n');
+    if let Some(prompt) = prompt {
+        serde_json::to_writer(
+            &mut bytes,
+            &json!({
+                "timestamp": timestamp,
+                "type": "event_msg",
+                "payload": { "type": "user_message", "message": prompt }
+            }),
+        )?;
+        bytes.push(b'\n');
+    }
+
+    if compressed {
+        let file = File::create(path)?;
+        let mut encoder = zstd::stream::write::Encoder::new(file, 1)?;
+        encoder.write_all(&bytes)?;
+        encoder.finish()?;
+    } else {
+        fs::write(path, bytes)?;
+    }
+    Ok(())
 }
