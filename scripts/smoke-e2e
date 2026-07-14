@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-EXPECTED_MISSING_PHASE1_ROUTE="EXPECTED_MISSING_PHASE1_ROUTE"
 SOURCE_SESSION_ID="11111111-2222-4333-8444-555555555555"
 EXPLICIT_TITLE="Synthetic explicit profiler title"
 PROMPT_CANARY="PROMPT_CANARY_DO_NOT_PERSIST_7f3c"
@@ -27,18 +26,12 @@ process_is_running() {
     [[ -n "$state" && "${state:0:1}" != "Z" ]]
 }
 
-emit_missing_route() {
-    printf '%s\n' "$EXPECTED_MISSING_PHASE1_ROUTE" >&2
-    return 1
-}
-
 fetch_catalog() {
     node -e '
 const fs = require("node:fs")
 const [baseUrl, output] = process.argv.slice(1)
 fetch(`${baseUrl}/api/v1/catalog`)
   .then(async response => {
-    if (response.status === 404) process.exit(42)
     if (!response.ok) process.exit(43)
     fs.writeFileSync(output, await response.text(), { mode: 0o600 })
   })
@@ -72,14 +65,45 @@ fs.writeFileSync(contractPath, JSON.stringify({ recordId: session.recordId, muta
 assert_static_ui() {
     node -e '
 const [baseUrl] = process.argv.slice(1)
-fetch(`${baseUrl}/`)
-  .then(async response => {
-    if (!response.ok) process.exit(50)
-    const body = await response.text()
-    if (!body.includes("id=\"root\"") || !body.includes("Codex Session Profiler")) process.exit(51)
-  })
-  .catch(() => process.exit(52))
+;(async () => {
+  const response = await fetch(`${baseUrl}/`)
+  if (!response.ok) process.exit(50)
+  const body = await response.text()
+  if (!body.includes("id=\"root\"") || !body.includes("Codex Session Profiler")) process.exit(51)
+  const scriptPath = body.match(/<script[^>]+src="([^"]+)"/)?.[1]
+  if (!scriptPath) process.exit(52)
+  const assetResponse = await fetch(new URL(scriptPath, baseUrl))
+  if (!assetResponse.ok) process.exit(53)
+  const asset = await assetResponse.text()
+  if (!asset.includes("/api/v1/catalog") || !asset.includes("/api/v1/sessions/")) process.exit(54)
+})().catch(() => process.exit(55))
 ' "$base_url"
+}
+
+write_source_snapshot() {
+    local output="$1"
+    node -e '
+const crypto = require("node:crypto")
+const fs = require("node:fs")
+const path = require("node:path")
+const [root, output] = process.argv.slice(1)
+const snapshot = []
+const walk = (directory, relativeDirectory = "") => {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
+    const relativePath = path.join(relativeDirectory, entry.name)
+    const absolutePath = path.join(directory, entry.name)
+    const stat = fs.lstatSync(absolutePath, { bigint: true })
+    const record = { path: relativePath, type: entry.isDirectory() ? "directory" : "file", mtimeNs: String(stat.mtimeNs) }
+    if (entry.isFile()) {
+      record.bytes = crypto.createHash("sha256").update(fs.readFileSync(absolutePath)).digest("hex")
+    }
+    snapshot.push(record)
+    if (entry.isDirectory()) walk(absolutePath, relativePath)
+  }
+}
+walk(root)
+fs.writeFileSync(output, JSON.stringify(snapshot), { mode: 0o600 })
+' "$codex_home" "$output"
 }
 
 delete_session() {
@@ -159,7 +183,7 @@ fs.writeFileSync(output, databases[0], { mode: 0o600 })
 }
 
 walking_skeleton() {
-    local status validation_status fetch_status delete_status
+    local status validation_status delete_status
     umask 077
     app_pid=""
     temp_root="$(mktemp -d "${TMPDIR:-/tmp}/codex-profiler-smoke.XXXXXX")"
@@ -169,7 +193,8 @@ walking_skeleton() {
 
     codex_home="$temp_root/codex-home"
     data_dir="$temp_root/data"
-    source_before="$temp_root/source-before"
+    source_before="$temp_root/source-before.json"
+    source_after="$temp_root/source-after.json"
     app_log="$temp_root/app.log"
     catalog_json="$temp_root/catalog.json"
     contract_json="$temp_root/contract.json"
@@ -183,18 +208,18 @@ walking_skeleton() {
         "{\"timestamp\":\"2026-07-14T12:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"$SOURCE_SESSION_ID\",\"timestamp\":\"2026-07-14T12:00:00.000Z\",\"originator\":\"codex_cli_rs\",\"cli_version\":\"0.144.2\"}}" \
         "{\"timestamp\":\"2026-07-14T12:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"$PROMPT_CANARY\"}}" \
         > "$codex_home/sessions/2026/07/14/rollout-2026-07-14T12-00-00-$SOURCE_SESSION_ID.jsonl"
-    cp -pR "$codex_home" "$source_before"
+    write_source_snapshot "$source_before"
 
-    cargo build --quiet --manifest-path "$repo_root/backend/Cargo.toml"
+    cargo build --quiet --locked --manifest-path "$repo_root/backend/Cargo.toml"
     backend_binary="$repo_root/backend/target/debug/backend"
     port="$(node -e 'const net = require("node:net"); const server = net.createServer(); server.listen(0, "127.0.0.1", () => { process.stdout.write(String(server.address().port)); server.close() })')"
     base_url="http://127.0.0.1:$port"
-    backend_command=("$backend_binary")
     CODEX_HOME="$codex_home" \
     CODEX_PROFILER_DATA_DIR="$data_dir" \
     CODEX_PROFILER_PORT="$port" \
     CODEX_PROFILER_NO_BROWSER=1 \
-        "${backend_command[@]}" > "$app_log" 2>&1 &
+    CODEX_PROFILER_STATIC_ROOT="$repo_root/frontend/dist" \
+        "$backend_binary" > "$app_log" 2>&1 &
     app_pid=$!
     deadline=$((SECONDS + 15))
 
@@ -202,9 +227,6 @@ walking_skeleton() {
         if ! process_is_running; then
             if wait "$app_pid"; then status=0; else status=$?; fi
             app_pid=""
-            if ((status == 0)); then
-                emit_missing_route
-            fi
             printf '%s\n' "BACKEND_PROCESS_FAILED" >&2
             return 1
         fi
@@ -217,11 +239,6 @@ walking_skeleton() {
                     printf '%s\n' "SMOKE_CONTRACT_FAILED" >&2
                     return 1
                 fi
-            fi
-        else
-            fetch_status=$?
-            if ((fetch_status == 42)); then
-                emit_missing_route
             fi
         fi
         sleep 0.05
@@ -274,8 +291,13 @@ walking_skeleton() {
         printf '%s\n' "SQLITE_CONTRACT_FAILED" >&2
         return 1
     fi
-    if ! diff -qr "$source_before" "$codex_home" >/dev/null; then
+    write_source_snapshot "$source_after"
+    if ! cmp -s "$source_before" "$source_after"; then
         printf '%s\n' "SOURCE_MUTATED" >&2
+        return 1
+    fi
+    if grep -R -a -Fq -- "$PROMPT_CANARY" "$data_dir"; then
+        printf '%s\n' "SQLITE_PRIVACY_FAILED" >&2
         return 1
     fi
     if grep -Fq "$SOURCE_SESSION_ID" "$app_log" || \

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+repo_root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
+
+npm --prefix "$repo_root/frontend" run build
+CODEX_PROFILER_STATIC_ROOT="$repo_root/frontend/dist" \
+  cargo run --locked --manifest-path "$repo_root/backend/Cargo.toml"
