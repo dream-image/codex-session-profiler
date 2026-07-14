@@ -90,7 +90,7 @@ async fn apply_projection_values(
         .unwrap_or_else(|| format_fallback_title(input.occurred_at_ms, &input.source_session_id));
 
     sqlx::query(
-        "INSERT INTO session_catalog (record_id, source_session_id, source_revision, short_id, explicit_title, display_title, created_at_ms, updated_at_ms, archived, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_revision = excluded.source_revision, explicit_title = excluded.explicit_title, display_title = excluded.display_title, created_at_ms = MIN(session_catalog.created_at_ms, excluded.created_at_ms), updated_at_ms = MAX(session_catalog.updated_at_ms, excluded.updated_at_ms), archived = excluded.archived, revision = excluded.revision WHERE excluded.source_revision >= session_catalog.source_revision",
+        "INSERT INTO session_catalog (record_id, source_session_id, source_revision, short_id, explicit_title, display_title, created_at_ms, updated_at_ms, archived, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_revision = excluded.source_revision, explicit_title = excluded.explicit_title, display_title = excluded.display_title, created_at_ms = MIN(session_catalog.created_at_ms, excluded.created_at_ms), updated_at_ms = MAX(session_catalog.updated_at_ms, excluded.updated_at_ms), archived = MAX(session_catalog.archived, excluded.archived), revision = excluded.revision WHERE excluded.source_revision >= session_catalog.source_revision",
     )
     .bind(input.record_id.0.to_string())
     .bind(input.source_session_id)

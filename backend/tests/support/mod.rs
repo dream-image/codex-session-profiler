@@ -74,6 +74,48 @@ impl RolloutTestFixture {
     }
 }
 
+pub struct RolloutArchiveOverlapFixture {
+    codex_home: TempDir,
+    database_path: PathBuf,
+}
+
+impl RolloutArchiveOverlapFixture {
+    pub fn new() -> io::Result<Self> {
+        let codex_home = Builder::new().prefix("codex-profiler-archive-").tempdir()?;
+        let database_path = codex_home.path().join("catalog.sqlite3");
+        let active_dir = codex_home.path().join("sessions/2026/07/14");
+        let archive_dir = codex_home.path().join("archived_sessions");
+        fs::create_dir_all(&active_dir)?;
+        fs::create_dir_all(&archive_dir)?;
+        let line = format!(
+            "{{\"timestamp\":\"2026-07-14T00:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{SOURCE_SESSION_ID}\",\"timestamp\":\"2026-07-14T00:00:00.000Z\"}}}}\n"
+        );
+        let active_path = active_dir.join(format!(
+            "rollout-2026-07-14T00-00-00-{SOURCE_SESSION_ID}.jsonl"
+        ));
+        fs::write(active_path, line.as_bytes())?;
+        let archive_path = archive_dir.join(format!(
+            "rollout-2026-07-14T00-00-00-{SOURCE_SESSION_ID}.jsonl.zst"
+        ));
+        let archive = File::create(archive_path)?;
+        let mut encoder = zstd::stream::write::Encoder::new(archive, 0)?;
+        encoder.write_all(line.as_bytes())?;
+        encoder.finish()?;
+        Ok(Self {
+            codex_home,
+            database_path,
+        })
+    }
+
+    pub fn codex_home(&self) -> &Path {
+        self.codex_home.path()
+    }
+
+    pub fn database_path(&self) -> &Path {
+        &self.database_path
+    }
+}
+
 pub struct FakeRolloutTailer {
     batches: VecDeque<RolloutBatch>,
 }

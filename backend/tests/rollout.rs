@@ -1,8 +1,10 @@
 mod support;
 
 use backend::domain::normalized_event::NormalizedEvent;
+use backend::source::codex_catalog::CodexCatalogAdapter;
 use backend::source::rollout_contract::{StoreHandleRolloutWriter, run_rollout_cycle};
 use backend::source::rollout_tail::JsonlRolloutTailer;
+use backend::source::{ScanReason, SourceAdapter};
 use backend::store::StoreError;
 use backend::store::writer::{WriterFault, WriterOptions, spawn_single_writer_with_options};
 use sqlx::sqlite::SqliteConnectOptions;
@@ -242,6 +244,43 @@ async fn rollout_writer_atomicity() {
             .await
             .unwrap();
     assert_eq!(revision_after_retry as u64, receipt.revision);
+}
+
+#[tokio::test]
+async fn rollout_archive_overlap() {
+    let fixture = support::RolloutArchiveOverlapFixture::new().unwrap();
+    let (_writer, store) =
+        spawn_single_writer_with_options(fixture.database_path(), WriterOptions::default())
+            .await
+            .unwrap();
+    let generation = store.begin_scan(ScanReason::Startup).await.unwrap();
+    let mut adapter =
+        CodexCatalogAdapter::new(fixture.codex_home()).with_database_path(fixture.database_path());
+    adapter
+        .scan_rollout(ScanReason::Startup, generation, store)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut connection = connect(fixture.database_path()).await;
+    assert_eq!(count(&mut connection, "normalized_events").await, 1);
+    assert_eq!(count(&mut connection, "session_catalog").await, 1);
+    let source_revision: String =
+        sqlx::query_scalar("SELECT source_revision FROM normalized_events")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+    assert_eq!(source_revision, "l1:1");
+    let archived: bool = sqlx::query_scalar("SELECT archived FROM normalized_events")
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+    assert!(archived);
+    let catalog_archived: bool = sqlx::query_scalar("SELECT archived FROM session_catalog")
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+    assert!(catalog_archived);
 }
 
 const SOURCE_SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";

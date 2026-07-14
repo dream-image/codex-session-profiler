@@ -16,7 +16,11 @@ use crate::domain::normalized_event::{
 };
 use crate::domain::session::ScanProgress;
 use crate::privacy::SafeTitle;
-use crate::source::rollout_contract::{StoreHandleRolloutWriter, run_rollout_cycle};
+use crate::source::file_cursor::{FileIdentity, inspect_file};
+use crate::source::rollout_contract::{
+    RolloutBatch, RolloutContractError, RolloutCursor, RolloutEventSource,
+    StoreHandleRolloutWriter, run_rollout_cycle,
+};
 use crate::source::rollout_tail::JsonlRolloutTailer;
 use crate::source::{SafeEventSink, ScanReason, SourceAdapter, SourceAdapterError};
 use crate::store::StoreHandle;
@@ -106,27 +110,26 @@ impl SourceAdapter for CodexCatalogAdapter {
                 let plan = tokio::task::spawn_blocking(move || build_discovery_plan(&codex_home))
                     .await
                     .map_err(|_| SourceAdapterError::Io)??;
-                let active = plan
-                    .candidates
-                    .iter()
-                    .filter(|candidate| !candidate.archived)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let examined = u64::try_from(active.len()).unwrap_or(u64::MAX);
+                let examined = u64::try_from(plan.candidates.len()).unwrap_or(u64::MAX);
                 let mut discovered = 0_u64;
-                for candidate in active {
-                    let mut tailer = JsonlRolloutTailer::new(
-                        candidate.path,
-                        false,
-                        plan.titles.clone(),
-                        database_path.clone(),
-                    );
+                for candidate in plan.candidates {
                     let mut writer = StoreHandleRolloutWriter::new(store.clone(), generation);
-                    while let Some(receipt) = run_rollout_cycle(&mut tailer, &mut writer)
-                        .await
-                        .map_err(|_| SourceAdapterError::Io)?
-                    {
-                        discovered = discovered.saturating_add(receipt.fact_count);
+                    if candidate.archived && candidate.compressed {
+                        let mut replayer =
+                            ZstdRolloutReplayer::new(candidate.path, plan.titles.clone())
+                                .map_err(|_| SourceAdapterError::Io)?;
+                        discovered = discovered.saturating_add(
+                            ingest_rollout_source(&mut replayer, &mut writer).await?,
+                        );
+                    } else {
+                        let mut tailer = JsonlRolloutTailer::new(
+                            candidate.path,
+                            candidate.archived,
+                            plan.titles.clone(),
+                            database_path.clone(),
+                        );
+                        discovered = discovered
+                            .saturating_add(ingest_rollout_source(&mut tailer, &mut writer).await?);
                     }
                 }
                 Ok(ScanProgress {
@@ -136,6 +139,137 @@ impl SourceAdapter for CodexCatalogAdapter {
             }
             .await,
         )
+    }
+}
+
+async fn ingest_rollout_source<S: RolloutEventSource>(
+    source: &mut S,
+    writer: &mut StoreHandleRolloutWriter,
+) -> Result<u64, SourceAdapterError> {
+    let mut discovered = 0_u64;
+    while let Some(receipt) = run_rollout_cycle(source, writer)
+        .await
+        .map_err(|_| SourceAdapterError::Io)?
+    {
+        discovered = discovered.saturating_add(receipt.fact_count);
+    }
+    Ok(discovered)
+}
+
+type ArchiveReader = BufReader<zstd::stream::read::Decoder<'static, BufReader<File>>>;
+
+pub(crate) struct ZstdRolloutReplayer {
+    path: PathBuf,
+    archived: bool,
+    titles: HashMap<SourceSessionId, SafeTitle>,
+    identity: FileIdentity,
+    reader: Option<ArchiveReader>,
+    logical_line_ordinal: u64,
+}
+
+impl ZstdRolloutReplayer {
+    pub(crate) fn new(
+        path: impl Into<PathBuf>,
+        titles: HashMap<SourceSessionId, SafeTitle>,
+    ) -> io::Result<Self> {
+        let path = path.into();
+        let identity = inspect_file(&path)?;
+        Ok(Self {
+            path,
+            archived: true,
+            titles,
+            identity,
+            reader: None,
+            logical_line_ordinal: 0,
+        })
+    }
+}
+
+#[async_trait]
+impl RolloutEventSource for ZstdRolloutReplayer {
+    async fn next_batch(&mut self) -> Result<Option<RolloutBatch>, RolloutContractError> {
+        let path = self.path.clone();
+        let archived = self.archived;
+        let titles = self.titles.clone();
+        let identity = self.identity.clone();
+        let reader = self.reader.take();
+        let logical_line_ordinal = self.logical_line_ordinal;
+        let result = tokio::task::spawn_blocking(move || {
+            read_archive_batch(
+                &path,
+                archived,
+                &titles,
+                identity,
+                reader,
+                logical_line_ordinal,
+            )
+        })
+        .await
+        .map_err(|_| RolloutContractError::Source)?
+        .map_err(|_| RolloutContractError::Source)?;
+        self.reader = result.reader;
+        self.logical_line_ordinal = result.logical_line_ordinal;
+        Ok(result.batch)
+    }
+}
+
+struct ArchiveBatchRead {
+    batch: Option<RolloutBatch>,
+    reader: Option<ArchiveReader>,
+    logical_line_ordinal: u64,
+}
+
+fn read_archive_batch(
+    path: &Path,
+    archived: bool,
+    titles: &HashMap<SourceSessionId, SafeTitle>,
+    identity: FileIdentity,
+    reader: Option<ArchiveReader>,
+    mut logical_line_ordinal: u64,
+) -> io::Result<ArchiveBatchRead> {
+    let mut reader = match reader {
+        Some(reader) => reader,
+        None => {
+            let file = File::open(path)?;
+            let decoder = zstd::stream::read::Decoder::new(file)?;
+            BufReader::new(decoder)
+        }
+    };
+    let mut line = Vec::new();
+    loop {
+        match read_bounded_line(&mut reader, &mut line)? {
+            BoundedLine::Eof => {
+                return Ok(ArchiveBatchRead {
+                    batch: None,
+                    reader: None,
+                    logical_line_ordinal,
+                });
+            }
+            BoundedLine::Oversized => {
+                logical_line_ordinal = logical_line_ordinal.saturating_add(1);
+            }
+            BoundedLine::Line => {
+                logical_line_ordinal = logical_line_ordinal.saturating_add(1);
+                if let Some(event) =
+                    parse_session_meta_line(&line, titles, archived, logical_line_ordinal)
+                {
+                    let cursor = RolloutCursor::with_file_state(
+                        0,
+                        logical_line_ordinal,
+                        identity.key.clone(),
+                        identity.key.clone(),
+                        identity.size,
+                        identity.modified_at_ms,
+                        true,
+                    );
+                    return Ok(ArchiveBatchRead {
+                        batch: Some(RolloutBatch::new(vec![event], cursor)),
+                        reader: Some(reader),
+                        logical_line_ordinal,
+                    });
+                }
+            }
+        }
     }
 }
 

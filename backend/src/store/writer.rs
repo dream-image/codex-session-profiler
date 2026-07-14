@@ -275,7 +275,7 @@ async fn ingest(
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, status, tool_kind) VALUES (?, ?, ?, 'codex_desktop', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(idempotency_key)
+    .bind(&idempotency_key)
     .bind(record_id.0.to_string())
     .bind(i64::from(event_v1.schema_version))
     .bind(event_kind)
@@ -285,7 +285,7 @@ async fn ingest(
     .bind(event_v1.observed_at_ms)
     .bind(event_v1.archived)
     .bind(event_v1.safe_title.as_ref().map(|title| title.as_str()))
-    .bind(safe_payload)
+    .bind(&safe_payload)
     .bind(event_v1.event_kind.lifecycle_kind().as_str())
     .bind(event_v1.lifecycle_id.as_deref())
     .bind(event_v1.turn_id.as_deref())
@@ -297,7 +297,22 @@ async fn ingest(
     .await
     .map_err(store_database_error)?
     .rows_affected();
-    if inserted == 0 {
+    let archived_upgrade = if inserted == 0 && event_v1.archived {
+        sqlx::query(
+            "UPDATE normalized_events SET archived = 1, explicit_title = COALESCE(explicit_title, ?), safe_payload = ? WHERE idempotency_key = ? AND archived = 0",
+        )
+        .bind(event_v1.safe_title.as_ref().map(|title| title.as_str()))
+        .bind(&safe_payload)
+        .bind(&idempotency_key)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?
+        .rows_affected()
+            > 0
+    } else {
+        false
+    };
+    if inserted == 0 && !archived_upgrade {
         if let Some(cursor) = cursor.as_ref() {
             persist_rollout_cursor(&mut transaction, event_v1.source_session_id, cursor).await?;
             transaction.commit().await.map_err(store_database_error)?;
@@ -340,7 +355,7 @@ async fn persist_rollout_cursor(
     cursor: &RolloutCursor,
 ) -> StoreReply<()> {
     sqlx::query(
-        "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = excluded.archived, updated_at_ms = excluded.updated_at_ms",
+        "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = MAX(rollout_cursors.archived, excluded.archived), updated_at_ms = excluded.updated_at_ms",
     )
     .bind(source_session_id)
     .bind(&cursor.source_file_key)
