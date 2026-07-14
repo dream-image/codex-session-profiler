@@ -58,9 +58,9 @@ None — discussion stayed within phase scope.
 
 Phase 1 应以一个真正可运行的 walking skeleton 落定长期边界：官方 Cargo/Vite 脚手架先创建工程；Codex 文件只由 source adapter 只读扫描；原始行在同一任务内立即变成 allowlist 类型；只有 NormalizedEvent 能进入有界队列；单写者在 SQLite 事务中提交事实、目录投影、忽略标记和 revision；React 只消费 /api/v1 的脱敏 DTO。后续 rollout tail、OTLP 和阶段分析只新增 adapter/event/projection，不改变这条管线。
 
-当前 OpenAI 源码确认 session_meta 首行不含标题；显式线程名写在 append-only session_index.jsonl，默认可读标题来自首条 user_message。当前本机只做字段形状与聚合检查，未读取或输出正文；300 条线程中标题最长 4,857 字符，因此绝不能把 state_5.sqlite.title 或整条 user_message 直接复制为 Profiler 标题。[VERIFIED: OpenAI codex commit d7ba5ff + local metadata-only inspection]
+当前 OpenAI 源码确认 session_meta 首行不含标题；显式线程名写在 append-only session_index.jsonl，而 Codex 的默认 preview/title 可能来自首条 user_message。后者属于提示词正文，不是可证明的显式标题来源，Phase 1 必须完全拒绝。当前本机只做字段形状与聚合检查，未读取或输出正文；300 条线程中标题最长 4,857 字符，进一步证明 state_5.sqlite.title、preview、first_user_message 和 rollout user_message 都不能进入 Profiler 标题。[VERIFIED: OpenAI codex commit d7ba5ff + local metadata-only inspection]
 
-**Primary recommendation:** 以 rollout 文件为发现事实源，以 session_index 的最新显式名称为首选标题、首条 user_message 的限长脱敏投影为次选、日期时间 + 短 ID 为兜底；不要依赖 state_5.sqlite 作为集成契约。
+**Primary recommendation:** 以 rollout 的非内容元数据为发现事实源；标题只接受 session_index 中可证明由显式命名操作写入的最新 thread_name。不得从 user_message、prompt、reasoning、preview 或 first_user_message 生成标题；没有显式标题时直接使用日期时间 + 短 ID。不要依赖 state_5.sqlite 作为集成契约。
 
 ## Architectural Responsibility Map
 
@@ -95,22 +95,22 @@ Phase 1 应以一个真正可运行的 walking skeleton 落定长期边界：官
 
 ### Safe title contract
 
-推荐固定以下优先级，且所有来源必须先经过同一个 SafeTitle 构造器：
+推荐固定以下优先级；只有带有“显式标题”来源证明的数据才能进入 SafeTitle 构造器：
 
-1. session_index.jsonl 中同一 thread id 的最后一条非空 thread_name。OpenAI 当前实现为 append-only，最新项胜出。[VERIFIED: https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/rollout/src/session_index.rs#L19-L60]
-2. rollout 中第一条 user_message.message；复刻公开源码中的 “## My request for Codex:” 前缀剥离语义，但不要依赖 Codex crate。[VERIFIED: https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/protocol/src/protocol.rs#L121-L130]
-3. 无安全标题时使用本地化创建时间 + 短 ID。
+1. session_index.jsonl 中同一 thread id 的最后一条非空 thread_name。该文件由显式 thread name 更新写入，append-only 且最新项胜出。[VERIFIED: https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/rollout/src/session_index.rs#L19-L60 + https://github.com/openai/codex/blob/d7ba5ff9553a6aa0898a8e3bd5cb3bc00d0c9ddf/codex-rs/app-server/src/request_processors/thread_processor.rs#L1561-L1593]
+2. 若未来 adapter 支持其他 metadata，只有上游 schema 明确标记为用户显式标题、且 provenance test 证明不是 preview/prompt 派生值时才可接受；Phase 1 没有第二个已获准来源。
+3. 无显式标题时使用本地化创建时间 + 短 ID。
 
-SafeTitle 推荐：trim；把连续空白折叠为一个空格；删除控制字符；最多保留 120 个 Unicode scalar，超长追加省略号；空结果返回 None。原始 String 在构造完成后立即 drop，任何日志只记录 “title_present/title_truncated” 布尔值。120 是本阶段 agent discretion 下的产品上限，不是上游契约。
+SafeTitle 推荐：构造入口按来源命名且不提供通用 raw-string 构造器；trim；把连续空白折叠为一个空格；删除控制字符；最多保留 120 个 Unicode scalar，超长追加省略号；空结果返回 None。原始 String 在构造完成后立即 drop，任何日志只记录 “title_present/title_truncated” 布尔值。120 是本阶段 agent discretion 下的产品上限，不是上游契约。长度限制只是纵深防御，不能把 prompt 变成合法标题。
 
-不得从 state_5.sqlite.title 直接复制标题。当前本机聚合显示 title 与 first_user_message 相等的记录很多，最大长度 4,857；直接复制会把完整提示词伪装成标题。[VERIFIED: local aggregate-only SQLite inspection; no content values read]
+不得从 state_5.sqlite 的 title/preview/first_user_message 或 rollout 的 user_message/prompt/reasoning 构造标题，即使内容很短或经过截断也不允许。当前本机聚合显示 title 与 first_user_message 相等的记录很多，最大长度 4,857；直接复制会把完整提示词伪装成标题。[VERIFIED: local aggregate-only SQLite inspection; no content values read]
 
 ### Scan semantics
 
 - Phase 1 的“活动置顶”应解释为 sessions 根下的未归档记录优先，不能声称正在执行；真正 collecting/active/idle 状态属于 Phase 2。
 - 启动后先发布 Scanning 状态，再按 “未归档优先、mtime 倒序” 处理候选文件；每个安全候选提交后 revision 增加，React 在 Scanning 时短轮询并增量显示。
 - 空状态使用闭合枚举：MissingDirectory、NoSessions、PermissionDenied、IncompatibleFormat；发现部分可读文件时列表照常显示，兼容告警留在扫描摘要而不是伪装为空。
-- 扫描只跟随固定层级与 rollout 文件名，不跟随 symlink；每行设上限，超限行跳过标题提取但仍可用 session_meta/文件名发现 session。
+- 扫描只跟随固定层级与 rollout 文件名，不跟随 symlink；每行设上限，只提取 session_meta 等非内容元数据。user_message/prompt/reasoning 等内容字段不反序列化、不复制，也不参与标题生成。
 - zstd 解码放入 spawn_blocking，避免阻塞 Tokio HTTP runtime。[VERIFIED: zstd 0.13.3 official crate supports streaming decode]
 
 ## Standard Stack
@@ -215,7 +215,7 @@ CODEX_HOME
        PrivacyProjector / SafeTitle
         | valid                     | missing/invalid
         v                           v
- NormalizedEvent v1          fallback title / typed scan error
+ NormalizedEvent v1          generated display fallback / typed scan error
         |
         v
  bounded mpsc<StoreCommand> ──> SingleWriter ──transaction──> normalized_events
@@ -262,7 +262,7 @@ main.rs 只做 composition root；业务模块放 lib.rs 下，便于 integratio
 
 ### Pattern 1: Privacy projector before the first await
 
-Raw JSON line、session_index thread_name 和 user message 只能存在于 adapter 的同步解析作用域。PrivacyProjector 生成只含 source session id、SafeTitle、时间、archive flag、source kind、schema version 的 NormalizedEvent；随后先 drop raw buffer，再 await 发送。mpsc 元素类型只能是 NormalizedEvent/StoreCommand，不能是 serde_json::Value 或原始 String。
+有界 raw JSON line 与 session_index thread_name 只能存在于 adapter 的同步解析作用域；user_message、prompt、reasoning 等内容字段不得反序列化或复制。PrivacyProjector 仅允许由 session_index 显式 thread_name 构造 SafeTitle，并生成只含 source session id、可选 SafeTitle、时间、archive flag、source kind、schema version 的 NormalizedEvent；随后先 drop raw buffer，再 await 发送。mpsc 元素类型只能是 NormalizedEvent/StoreCommand，不能是 serde_json::Value 或原始 String。
 
 ### Pattern 2: Stable facts and replayable projection
 
@@ -273,7 +273,7 @@ NormalizedEvent 是版本化事实；session_catalog 是 projection。事实幂�
 | Table | Required fields | Privacy rule |
 |-------|-----------------|--------------|
 | normalized_events | idempotency_key, schema_version, source_kind, event_kind, source_session_id, occurred_at_ms, observed_at_ms, safe_payload | safe_payload 必须由 typed enum 序列化，禁止任意 raw JSON |
-| session_catalog | record_id, source_session_id, short_id, title, created_at_ms, updated_at_ms, archived, revision | title 是唯一内容型列 |
+| session_catalog | record_id, source_session_id, short_id, explicit_title, created_at_ms, updated_at_ms, archived, revision | explicit_title nullable，且只能来自已批准的 session_index provenance；display title 缺失时由时间+短 ID 生成 |
 | ignored_sessions | ignored_id, source_session_id, short_id, ignored_at_ms | 不保存 title、path 或删除前快照 |
 | app_state | projection_version, revision | 不保存来源正文 |
 
@@ -290,7 +290,7 @@ DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的
 | Method | Path | Response/request allowlist |
 |--------|------|----------------------------|
 | GET | /api/v1/bootstrap | resolvedCodexHome、scan state/count、revision、运行时 CSRF token |
-| GET | /api/v1/sessions | recordId、shortId、SafeTitle、createdAt、updatedAt、archived |
+| GET | /api/v1/sessions | recordId、shortId、displayTitle、hasExplicitTitle、createdAt、updatedAt、archived；displayTitle 只可能是 SafeTitle 或日期时间+短 ID |
 | DELETE | /api/v1/sessions/:recordId | 不接收/返回 source session id |
 | POST | /api/v1/sessions/clear | JSON body confirmation 必须精确等于“清空” |
 | GET | /api/v1/ignored | ignoredId、shortId、ignoredAt；不返回旧标题 |
@@ -308,7 +308,7 @@ DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的
 
 ### Anti-Patterns to Avoid
 
-- 从 state_5.sqlite 复制 title/preview/first_user_message。
+- 从 state_5.sqlite 的 title/preview/first_user_message，或任何 rollout user_message/prompt/reasoning 生成标题。
 - 在 projector 前 spawn、send、trace 或 anyhow context 原始 payload。
 - API 返回 rollout path、cwd、完整 source ID 或 raw compatibility error。
 - 删除 projection 但保留 normalized_events，或清空后不写 ignore markers。
@@ -341,11 +341,8 @@ DeleteOne 必须在一个事务内：插入 ignore marker → 删除 session 的
 pub struct SafeTitle(String);
 
 impl SafeTitle {
-    pub fn parse(raw: &str) -> Option<Self> {
-        let raw = raw
-            .split_once("## My request for Codex:")
-            .map_or(raw, |(_, request)| request);
-        let scrubbed = raw
+    pub fn from_session_index_thread_name(thread_name: &str) -> Option<Self> {
+        let scrubbed = thread_name
             .chars()
             .map(|character| if character.is_control() { ' ' } else { character })
             .collect::<String>();
@@ -360,7 +357,7 @@ impl SafeTitle {
 }
 ~~~
 
-这是推荐实现形状；构造器应位于 privacy 模块，字段私有，API/store 只能接收 SafeTitle。
+这是推荐实现形状；构造器名编码已批准的来源，位于 privacy 模块且字段私有。不要提供 parse/from_str 等通用入口；API/store 只能接收 SafeTitle。
 
 ### Retain the bound loopback listener
 
@@ -387,9 +384,9 @@ async fn bind_loopback(start: u16) -> std::io::Result<tokio::net::TcpListener> {
 ### Pitfall 1: “标题”实际是完整首条提示词
 
 **What goes wrong:** 数据库、WAL 和响应保存数千字符 prompt。  
-**Why it happens:** Codex 当前 best-effort title 默认可由 first user message 得到。  
-**How to avoid:** 只允许 SafeTitle，统一折叠/限长；禁止 state DB 直拷。  
-**Warning signs:** schema 出现 preview/first_user_message/raw_message，或标题最大长度没有上限。
+**Why it happens:** Codex 当前 best-effort title/preview 可能由 first user message 得到。
+**How to avoid:** 只接受 session_index 显式 thread_name；缺失时使用日期时间 + 短 ID。长度截断不能改变来源合法性。
+**Warning signs:** schema 出现 preview/first_user_message/raw_message，SafeTitle 存在通用字符串构造器，或测试允许短 prompt 成为标题。
 
 ### Pitfall 2: 隐私过滤发生在 channel consumer
 
@@ -438,7 +435,7 @@ async fn bind_loopback(start: u16) -> std::io::Result<tokio::net::TcpListener> {
 | Old Approach | Current Approach | Impact |
 |--------------|------------------|--------|
 | Create React App | 官方 Vite react-ts scaffold | React 官方当前从零构建文档给出 Vite 命令。[CITED: react.dev] |
-| 将 Codex state DB 当第三方 API | rollout + session_index 的宽松 adapter | 避免 schema migration 耦合，仍能满足目录标题 |
+| 将 Codex state DB 当第三方 API | rollout 非内容元数据 + session_index 显式名称的宽松 adapter | 避免 schema migration 耦合，并阻断 prompt 派生标题 |
 | 前端直接读取文件 | Rust privacy boundary + versioned REST | 原始内容不进入浏览器 |
 | 多 handler 直接写 SQLite | 单写 actor + WAL read pool | 删除、投影、revision 原子一致 |
 | 打开 wildcard CORS 的 localhost 服务 | exact loopback/Host/Origin/CSRF | 防止跨站 destructive request |
@@ -449,12 +446,13 @@ async fn bind_loopback(start: u16) -> std::io::Result<tokio::net::TcpListener> {
 |---|-------|---------|---------------|
 | — | None. 技术事实均由官方源码/文档、registry 或本机 metadata-only 检查支撑；120 字、4767 端口、8→12 位冲突扩展等为明确推荐，不作为外部事实。 | — | — |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-无阻塞问题。Planner 应把以下两点写成验收语义而不是再询问用户：
+无阻塞问题，以下事项已有最终结论：
 
-1. Phase 1 的 active 仅表示未归档/位于 sessions 根，不表示模型当前正在执行；运行状态留给 Phase 2。
-2. 默认显示 8 位短 ID；若目录内碰撞，仅碰撞项扩展为 12 位。mutation 始终使用本地 recordId。
+1. **RESOLVED — active 语义：** Phase 1 的 active 最终定义为未归档/位于 sessions 根，不表示模型当前正在执行；运行状态留给 Phase 2。
+2. **RESOLVED — short ID 语义：** 默认显示 8 位短 ID；若目录内碰撞，仅碰撞项扩展为 12 位。mutation 始终使用本地 recordId。
+3. **RESOLVED — title 来源：** Phase 1 只接受 session_index 中可证明为显式命名操作产物的 thread_name；任何 user_message、prompt、reasoning、preview、first_user_message 均不得生成或回退为标题。缺失时固定回退到日期时间 + 短 ID。
 
 ## Environment Availability
 
@@ -488,9 +486,9 @@ No missing blocking dependency. 本机 Node 26 不是 Vite 文档列出的最低
 
 | Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
-| SRC-01 | CODEX_HOME fallback、plain/zst、active/archive、增量 scan、四类空状态、标题优先级 | integration | cargo test --manifest-path backend/Cargo.toml --test catalog_discovery | ❌ Wave 0 |
+| SRC-01 | CODEX_HOME fallback、plain/zst、active/archive、增量 scan、四类空状态、显式 session_index 标题与日期时间+短 ID fallback | integration | cargo test --manifest-path backend/Cargo.toml --test catalog_discovery | ❌ Wave 0 |
 | HIST-03 | delete/clear 原子写 ignore、重扫不恢复、restore 显式恢复、源文件不变 | integration | cargo test --manifest-path backend/Cargo.toml --test record_management | ❌ Wave 0 |
-| PRIV-01 | 合成敏感正文不出现在 channel capture、DB/WAL 查询、logs capture、API JSON | integration/security | cargo test --manifest-path backend/Cargo.toml --test privacy_boundary -- --test-threads=1 | ❌ Wave 0 |
+| PRIV-01 | 合成敏感正文不出现在标题、channel capture、DB/WAL 查询、logs capture、API JSON；短 prompt 也必须走日期时间+短 ID fallback | integration/security | cargo test --manifest-path backend/Cargo.toml --test privacy_boundary -- --test-threads=1 | ❌ Wave 0 |
 | PRIV-02 | listener 只绑定 127.0.0.1；Host/Origin/CSRF 拒绝；无 CORS | integration/security | cargo test --manifest-path backend/Cargo.toml --test loopback_server | ❌ Wave 0 |
 | D-05/D-07 | UI 在 scanning 时轮询并增量渲染，终态停止 | build + manual smoke | npm --prefix frontend run build | ❌ scaffold not created |
 | D-09/D-11 | 单删确认显示 title/shortId，清空要求精确输入“清空” | manual UAT | browser UAT | manual-only: interaction wording |
@@ -504,7 +502,7 @@ No missing blocking dependency. 本机 Node 26 不是 Vite 文档列出的最低
 ### Wave 0 Gaps
 
 - [ ] backend/src/lib.rs — thin binary 与可测试模块边界
-- [ ] backend/tests/fixtures/codex_home/ — 全合成、无真实提示词的 plain/zstd/session_index fixtures
+- [ ] backend/tests/fixtures/codex_home/ — 全合成 plain/zstd/session_index fixtures，含显式标题、无标题和短 prompt canary
 - [ ] backend/tests/catalog_discovery.rs — SRC-01
 - [ ] backend/tests/record_management.rs — HIST-03
 - [ ] backend/tests/privacy_boundary.rs — PRIV-01，包含 canary secrets 并扫描 DB/API/log capture
@@ -531,7 +529,7 @@ No missing blocking dependency. 本机 Node 26 不是 Vite 文档列出的最低
 |---------|--------|---------------------|
 | malicious rollout JSON / oversized line | Tampering / DoS | bounded read、宽松 DTO、typed error、skip one candidate |
 | symlink/path escape | Tampering / Information Disclosure | 不跟 symlink、canonical root、固定文件模式 |
-| raw payload logging | Information Disclosure | SafeTitle newtype、no raw Debug、redaction canary tests |
+| raw payload logging / prompt-derived title | Information Disclosure | provenance-specific SafeTitle constructor、no raw Debug、short-prompt canary tests |
 | SQL injection | Tampering | SQLx bind parameters |
 | cross-site localhost mutation | Spoofing / Tampering | Host/Origin/no-CORS/CSRF |
 | short-ID collision | Tampering | mutation 使用 local recordId；短 ID 仅展示 |
