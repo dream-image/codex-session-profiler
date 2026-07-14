@@ -1,13 +1,14 @@
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::process::Command;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use tokio::task::JoinHandle;
 use tower_http::services::ServeDir;
 
-use crate::api::security::ProcessSecurityState;
-use crate::api::{ApiState, api_router};
-use crate::config::{AppConfig, database_path};
+use crate::api::security::{ApiSecurityState, ProcessSecurityState};
+use crate::api::{ApiState, api_routes, apply_api_security};
+use crate::config::{AppConfig, database_path, ensure_private_data_permissions};
 use crate::source::codex_catalog::CodexCatalogAdapter;
 use crate::source::{
     CatalogScanHandle, CatalogScannerOwner, ScanReason, SourceAdapter,
@@ -18,6 +19,18 @@ use crate::store::writer::{SingleWriter, spawn_single_writer};
 
 pub trait BrowserOpener: Send + Sync {
     fn open(&self, url: &str) -> Result<()>;
+}
+
+pub struct SystemBrowserOpener;
+
+impl BrowserOpener for SystemBrowserOpener {
+    fn open(&self, url: &str) -> Result<()> {
+        Command::new("/usr/bin/open")
+            .arg(url)
+            .spawn()
+            .context("unable to launch system browser")?;
+        Ok(())
+    }
 }
 
 struct NoopBrowserOpener;
@@ -65,7 +78,7 @@ impl Drop for AppRuntime {
 
 pub async fn start_app(config: AppConfig) -> Result<AppRuntime> {
     let adapter = Box::new(CodexCatalogAdapter::new(config.codex_home.clone()));
-    start_app_with(config, adapter, Arc::new(NoopBrowserOpener)).await
+    start_app_with(config, adapter, Arc::new(SystemBrowserOpener)).await
 }
 
 #[doc(hidden)]
@@ -76,14 +89,21 @@ pub async fn start_app_with_adapter(
     start_app_with(config, adapter, Arc::new(NoopBrowserOpener)).await
 }
 
+#[doc(hidden)]
+pub async fn start_app_with_components(
+    config: AppConfig,
+    adapter: Box<dyn SourceAdapter>,
+    browser_opener: Arc<dyn BrowserOpener>,
+) -> Result<AppRuntime> {
+    start_app_with(config, adapter, browser_opener).await
+}
+
 async fn start_app_with(
     config: AppConfig,
     adapter: Box<dyn SourceAdapter>,
     browser_opener: Arc<dyn BrowserOpener>,
 ) -> Result<AppRuntime> {
-    tokio::fs::create_dir_all(&config.data_dir)
-        .await
-        .context("unable to create application data directory")?;
+    ensure_private_data_permissions(&config.data_dir)?;
     let database_path = database_path(&config.data_dir);
     let (writer, store) = spawn_single_writer(&database_path)
         .await
@@ -99,7 +119,14 @@ async fn start_app_with(
     let (scanner_owner, scan_handle) =
         spawn_managed_catalog_scanner_owner(adapter, store.clone(), Some(generation));
 
+    let listener = bind_loopback(config.port)
+        .await
+        .context("unable to bind loopback listener")?;
+    let local_addr = listener
+        .local_addr()
+        .context("unable to read listener address")?;
     let security = ProcessSecurityState::new();
+    let api_security = ApiSecurityState::new(local_addr.to_string(), &security);
     let state = ApiState::new(
         query.clone(),
         store.clone(),
@@ -107,24 +134,17 @@ async fn start_app_with(
         config.codex_home.to_string_lossy().into_owned(),
         security,
     );
-    let listener =
-        tokio::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, config.port))
-            .await
-            .context("unable to bind loopback listener")?;
-    let local_addr = listener
-        .local_addr()
-        .context("unable to read listener address")?;
-    let service = api_router(state).fallback_service(
-        ServeDir::new(config.static_root.clone()).append_index_html_on_directories(true),
+    let service = apply_api_security(
+        api_routes(state).fallback_service(
+            ServeDir::new(config.static_root.clone()).append_index_html_on_directories(true),
+        ),
+        api_security,
     );
     let server_task = tokio::spawn(axum::serve(listener, service).into_future());
-    let url = format!("http://{local_addr}");
+    let url = format!("http://{local_addr}/");
 
-    if config.open_browser
-        && let Err(error) = browser_opener.open(&url)
-    {
-        server_task.abort();
-        return Err(error).context("unable to open browser");
+    if config.open_browser && browser_opener.open(&url).is_err() {
+        eprintln!("Codex Session Profiler is available at {url}");
     }
 
     let startup_handle = scan_handle.clone();
@@ -142,6 +162,23 @@ async fn start_app_with(
         scan_task,
         server_task,
     })
+}
+
+pub async fn bind_loopback(start_port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    if start_port == 0 {
+        return tokio::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await;
+    }
+
+    let mut port = start_port;
+    loop {
+        match tokio::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)).await {
+            Ok(listener) => return Ok(listener),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse && port < u16::MAX => {
+                port += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(test)]

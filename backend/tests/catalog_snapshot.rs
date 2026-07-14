@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use backend::api::security::ProcessSecurityState;
+use backend::api::security::{ApiSecurityState, ProcessSecurityState};
 use backend::api::{ApiState, api_router};
 use backend::domain::normalized_event::{
     EventKind, NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, NormalizedEventV1, SourceKind,
@@ -235,13 +235,16 @@ async fn snapshot_endpoint_single_revision() {
     let (_owner, scan_handle) =
         spawn_catalog_scanner_owner(Box::new(IdleAdapter), SafeEventSink::new(event_sender));
     let security = ProcessSecurityState::new();
-    let router = api_router(ApiState::new(
-        query,
-        store,
-        scan_handle,
-        "/safe/codex-home",
-        security.clone(),
-    ));
+    let router = api_router(
+        ApiState::new(
+            query,
+            store,
+            scan_handle,
+            "/safe/codex-home",
+            security.clone(),
+        ),
+        ApiSecurityState::unrestricted(&security),
+    );
 
     let (catalog, serialized) = get_catalog(router.clone()).await;
     assert_eq!(catalog["revision"], committed.revision);
@@ -272,21 +275,29 @@ async fn server_instance_rotates_runtime_token() {
     let (_owner, scan_handle) =
         spawn_catalog_scanner_owner(Box::new(IdleAdapter), SafeEventSink::new(event_sender));
     let first_security = ProcessSecurityState::new();
-    let first_router = api_router(ApiState::new(
-        query.clone(),
-        store.clone(),
-        scan_handle.clone(),
-        "/safe/codex-home",
-        first_security,
-    ));
+    let first_request_security = ApiSecurityState::unrestricted(&first_security);
+    let first_router = api_router(
+        ApiState::new(
+            query.clone(),
+            store.clone(),
+            scan_handle.clone(),
+            "/safe/codex-home",
+            first_security,
+        ),
+        first_request_security,
+    );
     let second_security = ProcessSecurityState::new();
-    let second_router = api_router(ApiState::new(
-        query,
-        store,
-        scan_handle,
-        "/safe/codex-home",
-        second_security,
-    ));
+    let second_request_security = ApiSecurityState::unrestricted(&second_security);
+    let second_router = api_router(
+        ApiState::new(
+            query,
+            store,
+            scan_handle,
+            "/safe/codex-home",
+            second_security,
+        ),
+        second_request_security,
+    );
 
     let (first, _) = get_catalog(first_router.clone()).await;
     let (first_again, _) = get_catalog(first_router).await;

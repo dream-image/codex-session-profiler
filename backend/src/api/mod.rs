@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::middleware;
 use axum::routing::{delete, get};
 
 use crate::source::CatalogScanHandle;
@@ -13,7 +14,9 @@ use crate::store::StoreHandle;
 use crate::store::queries::CatalogQuery;
 
 use self::handlers::{delete_session, get_catalog};
-use self::security::ProcessSecurityState;
+use self::security::{
+    ApiSecurityState, MAX_MUTATION_BODY_BYTES, ProcessSecurityState, enforce_request_security,
+};
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -46,12 +49,22 @@ impl ApiState {
     }
 }
 
-pub fn api_router(state: ApiState) -> Router {
+pub fn api_router(state: ApiState, security: ApiSecurityState) -> Router {
+    apply_api_security(api_routes(state), security)
+}
+
+pub(crate) fn api_routes(state: ApiState) -> Router {
     Router::new()
         .route("/api/v1/catalog", get(get_catalog))
         .route("/api/v1/sessions/{record_id}", delete(delete_session))
-        .layer(DefaultBodyLimit::max(64))
+        .layer(DefaultBodyLimit::max(MAX_MUTATION_BODY_BYTES))
         .with_state(state)
+}
+
+pub(crate) fn apply_api_security(router: Router, security: ApiSecurityState) -> Router {
+    router.layer(middleware::from_fn(move |request, next| {
+        enforce_request_security(security.clone(), request, next)
+    }))
 }
 
 #[cfg(test)]
@@ -78,7 +91,7 @@ mod tests {
     use crate::store::queries::CatalogQuery;
     use crate::store::writer::spawn_single_writer;
 
-    use super::security::ProcessSecurityState;
+    use super::security::{ApiSecurityState, ProcessSecurityState};
     use super::{ApiState, api_router};
 
     const SOURCE_ID: &str = "11111111-2222-4333-8444-555555555555";
@@ -108,15 +121,11 @@ mod tests {
         let (event_sender, _event_receiver) = mpsc::channel(1);
         let (_scanner_owner, scan_handle) =
             spawn_catalog_scanner_owner(Box::new(IdleAdapter), SafeEventSink::new(event_sender));
-        let state = ApiState::new(
-            query,
-            store,
-            scan_handle,
-            "/safe/codex-home",
-            ProcessSecurityState::new(),
-        );
+        let security = ProcessSecurityState::new();
+        let request_security = ApiSecurityState::unrestricted(&security);
+        let state = ApiState::new(query, store, scan_handle, "/safe/codex-home", security);
 
-        let response = api_router(state)
+        let response = api_router(state, request_security)
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/catalog")

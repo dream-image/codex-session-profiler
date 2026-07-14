@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -21,7 +22,7 @@ impl AppConfig {
             .map(|value| value.parse::<u16>())
             .transpose()
             .context("CODEX_PROFILER_PORT must be a valid port")?
-            .unwrap_or(0);
+            .unwrap_or(4767);
 
         Ok(Self {
             codex_home: resolve_codex_home()?,
@@ -60,10 +61,35 @@ pub fn resolve_data_dir() -> Result<PathBuf> {
 }
 
 pub fn resolve_static_root() -> Result<PathBuf> {
-    let candidate = env::var_os("CODEX_PROFILER_STATIC_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("frontend/dist"));
+    resolve_static_root_from(
+        env::var_os("CODEX_PROFILER_STATIC_ROOT").map(PathBuf::from),
+        env::current_exe().context("unable to resolve executable path")?,
+    )
+}
+
+#[doc(hidden)]
+pub fn resolve_static_root_from(
+    override_path: Option<PathBuf>,
+    executable_path: PathBuf,
+) -> Result<PathBuf> {
+    let candidate = override_path.unwrap_or_else(|| {
+        executable_path
+            .parent()
+            .unwrap_or(Path::new("/"))
+            .join("frontend")
+    });
     absolute_path(candidate)
+}
+
+pub fn ensure_private_data_permissions(data_dir: &Path) -> Result<()> {
+    fs::create_dir_all(data_dir).context("unable to create application data directory")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))
+            .context("unable to secure application data directory")?;
+    }
+    Ok(())
 }
 
 fn resolve_existing_or_absolute(path: PathBuf) -> Result<PathBuf> {

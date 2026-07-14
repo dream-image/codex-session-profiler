@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,9 +67,10 @@ pub async fn spawn_single_writer_with_options(
     database_path: impl AsRef<Path>,
     options: WriterOptions,
 ) -> StoreReply<(SingleWriter, StoreHandle)> {
+    let database_path = database_path.as_ref().to_path_buf();
     let mut connection = SqliteConnection::connect_with(
         &SqliteConnectOptions::new()
-            .filename(database_path)
+            .filename(&database_path)
             .create_if_missing(true)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5))
@@ -81,6 +83,7 @@ pub async fn spawn_single_writer_with_options(
         .run(&mut connection)
         .await
         .map_err(|_| StoreError::Database)?;
+    secure_database_permissions(&database_path)?;
 
     let (sender, receiver) = mpsc::channel(64);
     let task = tokio::spawn(run_writer(connection, receiver, options.pre_commit_barrier));
@@ -266,6 +269,16 @@ async fn ingest(
     Ok(CommitAck { revision })
 }
 
+fn secure_database_permissions(database_path: &Path) -> StoreReply<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(database_path, fs::Permissions::from_mode(0o600))
+            .map_err(|_| StoreError::Database)?;
+    }
+    Ok(())
+}
+
 async fn update_scan_progress(
     connection: &mut SqliteConnection,
     generation: ScanGeneration,
@@ -376,6 +389,9 @@ async fn delete_one(
         .await
         .map_err(store_database_error)?;
     transaction.commit().await.map_err(store_database_error)?;
+    let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(&mut *connection)
+        .await;
     Ok(CommitAck { revision })
 }
 
