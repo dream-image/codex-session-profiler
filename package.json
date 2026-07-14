@@ -1,0 +1,8 @@
+{
+  "name": "codex-session-profiler",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "start": "./scripts/run-local"
+  }
+}
