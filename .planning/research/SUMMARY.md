@@ -7,7 +7,7 @@
 
 ## Executive Summary
 
-Codex Session Profiler 应构建成单机 Rust 采集与分析服务配合 React Web 面板。首版不能依赖附着 Codex Desktop 的私有 app-server，也不能把 rollout 当成稳定公开 API；最稳妥的路线是以只读 `$CODEX_HOME/sessions/**/rollout-*.jsonl` 提供零配置 session/turn 发现和历史回放，以用户显式启用的 Codex OTel logs 提供 API、SSE 与工具调用的精确 duration。两类输入必须先经过 metadata allowlist，再进入统一、版本化、可重放的事件模型。
+Codex Session Profiler 应构建成单机 Rust 采集与分析服务配合 React Web 面板。首版不能依赖附着 Codex Desktop 的私有 app-server，也不能把 rollout 当成稳定公开 API；最稳妥的路线是只读 CODEX_HOME 下的 session rollout 数据，提供零配置 session/turn 发现和历史回放，并以用户显式启用的 Codex OTel logs 提供 API、SSE 与工具调用的精确 duration。两类输入必须先经过 metadata allowlist，再进入统一、版本化、可重放的事件模型。
 
 产品核心不是制造一张看似精确的图，而是明确区分 measured、derived、estimated 与 unknown。一个 Codex thread 是 session，每次 turn 是活跃执行窗口；session 总耗时只累加各 turn 的活跃时长，不计用户两次提问之间的空闲。后端保留允许重叠的原始证据区间，再用确定性 sweep-line 投影为互斥阶段片段，保证思考、API 请求、工具调用、等待和输出的墙钟汇总不重复计时。
 
@@ -234,6 +234,10 @@ Phases with standard patterns (skip research-phase):
 ### Secondary / Comparative (MEDIUM)
 
 - Jaeger、Grafana Tempo、Perfetto、Langfuse 与 Phoenix 官方文档 — timeline、partial data、critical path、session 与部署复杂度的产品模式。
+
+## Verification
+
+Self-check passed：四份研究输入与本摘要均已落盘，模板必需章节完整，研究产物提交为 b1f6b9c。
 
 ---
 *Research completed: 2026-07-14*
