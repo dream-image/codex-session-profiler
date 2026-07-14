@@ -2,9 +2,9 @@ import type { AnalysisSnapshot, AnalysisStage, SessionRecord } from '../model/ca
 
 type SessionAnalysisPanelProps = {
   session: SessionRecord
-  analysis: AnalysisSnapshot | null
-  loading: boolean
-  error: string | null
+  analysis?: AnalysisSnapshot | null
+  loading?: boolean
+  error?: string | null
 }
 
 const stageLabels: Record<AnalysisStage, string> = {
@@ -29,9 +29,9 @@ const formatDuration = (durationMs: number) => {
 
 export function SessionAnalysisPanel({
   session,
-  analysis,
-  loading,
-  error,
+  analysis = null,
+  loading = false,
+  error = null,
 }: SessionAnalysisPanelProps) {
   return (
     <section className="analysis-panel" aria-labelledby="analysis-title">

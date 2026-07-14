@@ -43,9 +43,9 @@ type CatalogViewProps = {
   otlpPending: boolean
   otlpError: string | null
   onToggleOtlp: (enabled: boolean) => Promise<void>
-  analysis: AnalysisSnapshot | null
-  analysisLoading: boolean
-  analysisError: string | null
+  analysis?: AnalysisSnapshot | null
+  analysisLoading?: boolean
+  analysisError?: string | null
 }
 
 export function CatalogView({
@@ -77,9 +77,9 @@ export function CatalogView({
   otlpPending,
   otlpError,
   onToggleOtlp,
-  analysis,
-  analysisLoading,
-  analysisError,
+  analysis = null,
+  analysisLoading = false,
+  analysisError = null,
 }: CatalogViewProps) {
   const hasSessions = snapshot !== null && snapshot.sessions.length > 0
   const showEmptyState =
