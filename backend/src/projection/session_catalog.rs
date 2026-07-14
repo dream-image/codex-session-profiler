@@ -1,8 +1,12 @@
+use std::collections::HashMap;
+
 use sqlx::{Connection, Row, SqliteConnection};
 use uuid::Uuid;
 
 use crate::domain::normalized_event::{NormalizedEvent, SourceSessionId};
 use crate::domain::session::{RecordId, SessionRecord, format_fallback_title};
+use crate::domain::source_health::SourceHealth;
+use crate::store::queries::{SOURCE_HEALTH_SELECT, decode_source_health_row};
 
 pub async fn apply_normalized_event(
     connection: &mut SqliteConnection,
@@ -149,12 +153,25 @@ async fn load_ordered_sessions(
     connection: &mut SqliteConnection,
 ) -> Result<Vec<SessionRecord>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT record_id, short_id, display_title, explicit_title IS NOT NULL AS has_explicit_title, created_at_ms, updated_at_ms, archived FROM session_catalog ORDER BY archived ASC, updated_at_ms DESC, record_id ASC",
+        "SELECT record_id, source_session_id, short_id, display_title, explicit_title IS NOT NULL AS has_explicit_title, created_at_ms, updated_at_ms, archived FROM session_catalog ORDER BY archived ASC, updated_at_ms DESC, record_id ASC",
     )
-    .fetch_all(connection)
+    .fetch_all(&mut *connection)
     .await?;
+    let health_rows = sqlx::query(SOURCE_HEALTH_SELECT)
+        .fetch_all(&mut *connection)
+        .await?;
+    let health_by_session = health_rows
+        .into_iter()
+        .map(|row| {
+            let source_session_id: String = row.try_get("source_session_id")?;
+            let health = decode_source_health_row(&row)
+                .map_err(|_| sqlx::Error::Protocol("invalid source health".to_owned()))?;
+            Ok::<_, sqlx::Error>((source_session_id, health))
+        })
+        .collect::<Result<HashMap<_, _>, _>>()?;
     rows.into_iter()
         .map(|row| {
+            let source_session_id: String = row.try_get("source_session_id")?;
             Ok(SessionRecord {
                 record_id: parse_record_id(row.try_get("record_id")?)?,
                 short_id: row.try_get("short_id")?,
@@ -163,6 +180,10 @@ async fn load_ordered_sessions(
                 created_at_ms: row.try_get("created_at_ms")?,
                 updated_at_ms: row.try_get("updated_at_ms")?,
                 archived: row.try_get("archived")?,
+                health: health_by_session
+                    .get(&source_session_id)
+                    .cloned()
+                    .unwrap_or_else(SourceHealth::disabled),
             })
         })
         .collect()

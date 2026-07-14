@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::domain::session::{IgnoredSessionRecord, ScanProgress, ScanState, SessionRecord};
+use crate::domain::source_health::{Lag, LagUnknownReason, SourceHealth, WarningKind};
 use crate::store::queries::CatalogDbSnapshot;
 use crate::store::{ClearAllAck, ClearAllConflict};
 
@@ -13,6 +14,7 @@ pub struct CatalogSnapshotDto {
     server_instance_id: String,
     resolved_codex_home: String,
     scan: ScanStateDto,
+    rollout: SourceHealthDto,
     sessions: Vec<SessionDto>,
     ignored: Vec<IgnoredSessionDto>,
     mutation_token: String,
@@ -29,6 +31,7 @@ impl CatalogSnapshotDto {
             server_instance_id: security.server_instance_id().to_owned(),
             resolved_codex_home: resolved_codex_home.to_owned(),
             scan: snapshot.scan.into(),
+            rollout: snapshot.rollout.into(),
             sessions: snapshot
                 .sessions
                 .into_iter()
@@ -169,6 +172,7 @@ pub struct SessionDto {
     created_at: i64,
     updated_at: i64,
     archived: bool,
+    health: SourceHealthDto,
 }
 
 impl From<SessionRecord> for SessionDto {
@@ -181,7 +185,112 @@ impl From<SessionRecord> for SessionDto {
             created_at: record.created_at_ms,
             updated_at: record.updated_at_ms,
             archived: record.archived,
+            health: record.health.into(),
         }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceHealthDto {
+    status: &'static str,
+    enabled: bool,
+    readable: bool,
+    lag: LagDto,
+    warning_count: u64,
+    warnings: Vec<WarningDto>,
+    partial_reason: Option<ReasonDto>,
+    last_event_at: Option<i64>,
+    last_observed_at: Option<i64>,
+    last_committed_at: Option<i64>,
+    observation_state: &'static str,
+    observation_sequence: u64,
+}
+
+impl From<SourceHealth> for SourceHealthDto {
+    fn from(health: SourceHealth) -> Self {
+        Self {
+            status: health.status.as_str(),
+            enabled: health.enabled,
+            readable: health.readable,
+            lag: health.lag.into(),
+            warning_count: health.warning_count,
+            warnings: health.warnings.into_iter().map(WarningDto::from).collect(),
+            partial_reason: health.partial_reason.map(ReasonDto::from),
+            last_event_at: health.last_event_at_ms,
+            last_observed_at: health.last_observed_at_ms,
+            last_committed_at: health.last_committed_at_ms,
+            observation_state: health.observation_state.as_str(),
+            observation_sequence: health.observation_sequence,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LagDto {
+    Reliable {
+        #[serde(rename = "lagMs")]
+        lag_ms: u64,
+    },
+    Unknown {
+        reason: Option<&'static str>,
+        label: Option<&'static str>,
+        display: String,
+    },
+}
+
+impl From<Lag> for LagDto {
+    fn from(lag: Lag) -> Self {
+        match lag {
+            Lag::Reliable { lag_ms } => Self::Reliable { lag_ms },
+            Lag::Unknown { reason } => Self::Unknown {
+                reason: reason.map(LagUnknownReason::as_str),
+                label: reason.map(LagUnknownReason::label),
+                display: lag_display(reason),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarningDto {
+    kind: &'static str,
+    label: &'static str,
+    count: u64,
+}
+
+impl From<crate::domain::source_health::WarningSummary> for WarningDto {
+    fn from(warning: crate::domain::source_health::WarningSummary) -> Self {
+        Self {
+            kind: warning.kind.as_str(),
+            label: warning.kind.label(),
+            count: warning.count,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReasonDto {
+    kind: &'static str,
+    label: &'static str,
+}
+
+impl From<WarningKind> for ReasonDto {
+    fn from(reason: WarningKind) -> Self {
+        Self {
+            kind: reason.as_str(),
+            label: reason.label(),
+        }
+    }
+}
+
+fn lag_display(reason: Option<LagUnknownReason>) -> String {
+    match reason {
+        Some(reason) => format!("采集延迟：unknown（{}）", reason.label()),
+        None => "采集延迟：unknown".to_owned(),
     }
 }
 

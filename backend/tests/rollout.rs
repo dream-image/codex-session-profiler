@@ -1,11 +1,18 @@
 mod support;
 
+use backend::api::dto::{CatalogSnapshotDto, LagDto};
+use backend::api::security::ProcessSecurityState;
 use backend::domain::normalized_event::NormalizedEvent;
+use backend::domain::source_health::{
+    HealthStatus, Lag, LagUnknownReason, ObservationState, SourceHealthUpdate, WarningCounts,
+    WarningKind,
+};
 use backend::source::codex_catalog::CodexCatalogAdapter;
 use backend::source::rollout_contract::{StoreHandleRolloutWriter, run_rollout_cycle};
 use backend::source::rollout_tail::JsonlRolloutTailer;
 use backend::source::{ScanReason, SourceAdapter};
 use backend::store::StoreError;
+use backend::store::queries::CatalogQuery;
 use backend::store::writer::{WriterFault, WriterOptions, spawn_single_writer_with_options};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
@@ -456,6 +463,190 @@ async fn rollout_fixture_matrix_recovery() {
     assert_eq!(count(&mut connection, "session_catalog").await, 1);
 }
 
+#[tokio::test]
+async fn source_health_snapshot() {
+    let root = TempDir::new().unwrap();
+    let database_path = root.path().join("catalog.sqlite3");
+    let (_writer, store) = spawn_single_writer_with_options(
+        &database_path,
+        WriterOptions {
+            fault: Some(WriterFault::AfterHealthPersist),
+            ..WriterOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let generation = store.begin_scan(ScanReason::Startup).await.unwrap();
+    let event = support::rollout_event(1);
+    let health = SourceHealthUpdate::for_event(&event);
+    let cursor = backend::source::rollout_contract::RolloutCursor::new(128, 1);
+    let mut connection = connect(&database_path).await;
+    for query in [
+        "PRAGMA table_info(rollout_source_health)",
+        "PRAGMA table_info(rollout_source_observations)",
+    ] {
+        assert!(
+            !sqlx::query(query)
+                .fetch_all(&mut connection)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let revision_before: i64 =
+        sqlx::query_scalar("SELECT revision FROM app_state WHERE singleton_id = 1")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+
+    assert_eq!(
+        store
+            .ingest_rollout_with_health(generation, event.clone(), cursor.clone(), health.clone())
+            .await,
+        Err(StoreError::Database)
+    );
+    assert_eq!(count(&mut connection, "normalized_events").await, 0);
+    assert_eq!(count(&mut connection, "session_catalog").await, 0);
+    assert_eq!(count(&mut connection, "rollout_cursors").await, 0);
+    assert_eq!(count(&mut connection, "rollout_source_health").await, 0);
+    assert_eq!(
+        count(&mut connection, "rollout_source_observations").await,
+        0
+    );
+    let revision_after_failure: i64 =
+        sqlx::query_scalar("SELECT revision FROM app_state WHERE singleton_id = 1")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+    assert_eq!(revision_after_failure, revision_before);
+
+    let ack = store
+        .ingest_rollout_with_health(generation, event, cursor, health)
+        .await
+        .unwrap();
+    assert_eq!(count(&mut connection, "normalized_events").await, 1);
+    assert_eq!(count(&mut connection, "session_catalog").await, 1);
+    assert_eq!(count(&mut connection, "rollout_cursors").await, 1);
+    assert_eq!(count(&mut connection, "rollout_source_health").await, 1);
+    assert_eq!(
+        count(&mut connection, "rollout_source_observations").await,
+        1
+    );
+    let observation_sequence: i64 =
+        sqlx::query_scalar("SELECT observation_sequence FROM rollout_source_health")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+    assert_eq!(observation_sequence, 1);
+    let query = CatalogQuery::connect(&database_path).await.unwrap();
+    let snapshot = query.catalog_snapshot().await.unwrap();
+    assert_eq!(snapshot.revision, ack.revision);
+    assert_eq!(snapshot.rollout.status, HealthStatus::Active);
+    assert_eq!(snapshot.rollout.lag, Lag::Reliable { lag_ms: 100 });
+    assert_eq!(snapshot.sessions[0].health, snapshot.rollout);
+    let replayed =
+        backend::projection::session_catalog::replay_session_catalog(&mut connection, ack.revision)
+            .await
+            .unwrap();
+    assert_eq!(replayed[0].health, snapshot.sessions[0].health);
+}
+
+#[tokio::test]
+async fn rollout_warning_privacy() {
+    let root = TempDir::new().unwrap();
+    let database_path = root.path().join("catalog.sqlite3");
+    let (_writer, store) =
+        spawn_single_writer_with_options(&database_path, WriterOptions::default())
+            .await
+            .unwrap();
+    let generation = store.begin_scan(ScanReason::Startup).await.unwrap();
+    let event = support::rollout_event(1);
+    let source_session_id = match &event {
+        NormalizedEvent::V1(event) => event.source_session_id,
+    };
+    let health = SourceHealthUpdate {
+        source_session_id,
+        status: HealthStatus::Offline,
+        enabled: false,
+        readable: false,
+        lag: Lag::Unknown {
+            reason: Some(LagUnknownReason::SourceMissing),
+        },
+        warning_deltas: WarningCounts {
+            unknown_event: 1,
+            parse_failure: 1,
+            cursor_rebuild: 1,
+            clock_anomaly: 1,
+            source_unreadable: 1,
+            source_missing: 1,
+        },
+        partial_reason: Some(WarningKind::SourceMissing),
+        observation_state: ObservationState::Missing,
+        event_at_ms: None,
+        observed_at_ms: 1_720_958_400_100,
+        committed_at_ms: 1_720_958_400_100,
+        successful: false,
+    };
+    store
+        .ingest_rollout_with_health(
+            generation,
+            event,
+            backend::source::rollout_contract::RolloutCursor::new(128, 1),
+            health,
+        )
+        .await
+        .unwrap();
+    let snapshot = CatalogQuery::connect(&database_path)
+        .await
+        .unwrap()
+        .catalog_snapshot()
+        .await
+        .unwrap();
+    let security = ProcessSecurityState::new();
+    let json = serde_json::to_string(&CatalogSnapshotDto::from_db_snapshot(
+        snapshot,
+        "/safe/codex-home",
+        &security,
+    ))
+    .unwrap();
+    for (reason, label) in [
+        ("clock_anomaly", "时钟异常"),
+        ("source_unreadable", "来源不可读"),
+        ("source_missing", "来源消失"),
+    ] {
+        assert!(json.contains(reason));
+        assert!(json.contains(label));
+    }
+    for forbidden in [
+        "PROMPT_CANARY",
+        "raw rollout line",
+        "/private/source",
+        "physical_identity",
+        "byte_offset",
+    ] {
+        assert!(!json.contains(forbidden));
+    }
+    assert!(json.contains("采集延迟：unknown（来源消失）"));
+    for reason in [
+        LagUnknownReason::ClockAnomaly,
+        LagUnknownReason::SourceUnreadable,
+        LagUnknownReason::SourceMissing,
+    ] {
+        let serialized = serde_json::to_value(LagDto::from(Lag::Unknown {
+            reason: Some(reason),
+        }))
+        .unwrap();
+        assert_eq!(serialized["reason"], reason.as_str());
+        assert_eq!(serialized["label"], reason.label());
+        assert!(
+            serialized["display"]
+                .as_str()
+                .unwrap()
+                .contains(reason.label())
+        );
+    }
+}
+
 const SOURCE_SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";
 
 async fn connect(path: &std::path::Path) -> SqliteConnection {
@@ -473,6 +664,8 @@ async fn count(connection: &mut SqliteConnection, table: &str) -> i64 {
         "normalized_events" => "SELECT COUNT(*) FROM normalized_events",
         "session_catalog" => "SELECT COUNT(*) FROM session_catalog",
         "rollout_cursors" => "SELECT COUNT(*) FROM rollout_cursors",
+        "rollout_source_health" => "SELECT COUNT(*) FROM rollout_source_health",
+        "rollout_source_observations" => "SELECT COUNT(*) FROM rollout_source_observations",
         _ => unreachable!(),
     };
     sqlx::query_scalar(query)

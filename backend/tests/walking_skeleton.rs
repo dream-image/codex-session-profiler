@@ -175,6 +175,7 @@ fn assert_catalog_contract(catalog: &Value, fixture: &SyntheticCodexHome) {
         "mutationToken",
         "resolvedCodexHome",
         "revision",
+        "rollout",
         "scan",
         "serverInstanceId",
         "sessions",
@@ -233,6 +234,7 @@ fn assert_catalog_contract(catalog: &Value, fixture: &SyntheticCodexHome) {
         "recordId",
         "shortId",
         "updatedAt",
+        "health",
     ]
     .into_iter()
     .collect::<BTreeSet<_>>();

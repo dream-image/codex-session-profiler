@@ -156,6 +156,7 @@ mod tests {
                 "mutationToken",
                 "resolvedCodexHome",
                 "revision",
+                "rollout",
                 "scan",
                 "serverInstanceId",
                 "sessions",

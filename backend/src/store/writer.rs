@@ -16,6 +16,7 @@ use crate::domain::normalized_event::{
     is_valid_source_revision,
 };
 use crate::domain::session::{RecordId, ScanGeneration, ScanProgress, ScanReason, ScanState};
+use crate::domain::source_health::{Lag, SourceHealthUpdate, WarningCounts, WarningKind};
 use crate::projection::session_catalog::{apply_normalized_event, refresh_catalog_identity};
 use crate::source::rollout_contract::RolloutCursor;
 use crate::store::{
@@ -48,6 +49,7 @@ pub struct WriterOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriterFault {
     AfterFactInsert,
+    AfterHealthPersist,
 }
 
 impl Default for WriterOptions {
@@ -125,13 +127,15 @@ async fn run_writer(
                 event,
                 reply,
             } => {
-                let result = ingest(&mut connection, generation, &event, None, &mut fault).await;
+                let result =
+                    ingest(&mut connection, generation, &event, None, None, &mut fault).await;
                 let _ = reply.send(result);
             }
             StoreCommand::IngestRollout {
                 generation,
                 event,
                 cursor,
+                health,
                 reply,
             } => {
                 let result = ingest(
@@ -139,6 +143,7 @@ async fn run_writer(
                     generation,
                     &event,
                     Some(cursor),
+                    health.as_deref(),
                     &mut fault,
                 )
                 .await;
@@ -215,6 +220,7 @@ async fn ingest(
     generation: ScanGeneration,
     event: &NormalizedEvent,
     cursor: Option<RolloutCursor>,
+    health: Option<&SourceHealthUpdate>,
     fault: &mut Option<WriterFault>,
 ) -> StoreReply<CommitAck> {
     let NormalizedEvent::V1(event_v1) = event;
@@ -222,6 +228,7 @@ async fn ingest(
         || event_v1.source_kind != SourceKind::CodexDesktop
         || !is_valid_source_revision(&event_v1.source_revision)
         || !valid_event_labels(event_v1)
+        || health.is_some_and(|value| value.source_session_id != event_v1.source_session_id)
     {
         return Err(StoreError::InvalidScanState);
     }
@@ -312,19 +319,7 @@ async fn ingest(
     } else {
         false
     };
-    if inserted == 0 && !archived_upgrade {
-        if let Some(cursor) = cursor.as_ref() {
-            persist_rollout_cursor(&mut transaction, event_v1.source_session_id, cursor).await?;
-            transaction.commit().await.map_err(store_database_error)?;
-        } else {
-            transaction.rollback().await.map_err(store_database_error)?;
-        }
-        return Ok(CommitAck {
-            revision: state.revision,
-        });
-    }
-
-    if fault.is_some_and(|value| value == WriterFault::AfterFactInsert) {
+    if inserted > 0 && fault.is_some_and(|value| value == WriterFault::AfterFactInsert) {
         *fault = None;
         return Err(StoreError::Database);
     }
@@ -333,13 +328,30 @@ async fn ingest(
         persist_rollout_cursor(&mut transaction, event_v1.source_session_id, &cursor).await?;
     }
 
+    if let Some(health) = health {
+        persist_source_health(&mut transaction, health).await?;
+        if fault.is_some_and(|value| value == WriterFault::AfterHealthPersist) {
+            *fault = None;
+            return Err(StoreError::Database);
+        }
+    }
+
+    if inserted == 0 && !archived_upgrade && health.is_none() {
+        transaction.commit().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
     let revision = state
         .revision
         .checked_add(1)
         .ok_or(StoreError::NumericOverflow)?;
-    apply_normalized_event(&mut transaction, event, record_id, revision)
-        .await
-        .map_err(store_database_error)?;
+    if inserted > 0 || archived_upgrade {
+        apply_normalized_event(&mut transaction, event, record_id, revision)
+            .await
+            .map_err(store_database_error)?;
+    }
     sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
         .bind(to_storage_u64(revision)?)
         .execute(&mut *transaction)
@@ -347,6 +359,81 @@ async fn ingest(
         .map_err(store_database_error)?;
     transaction.commit().await.map_err(store_database_error)?;
     Ok(CommitAck { revision })
+}
+
+async fn persist_source_health(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    health: &SourceHealthUpdate,
+) -> StoreReply<()> {
+    let previous_sequence: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(observation_sequence), 0) FROM rollout_source_observations WHERE source_session_id = ?",
+    )
+    .bind(health.source_session_id)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(store_database_error)?;
+    let observation_sequence = from_storage_u64(previous_sequence)?
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    let counts = health.warning_deltas;
+    let warning_count = to_storage_u64(counts.total())?;
+    let (lag_kind, lag_ms, lag_reason) = match health.lag {
+        Lag::Reliable { lag_ms } => ("reliable", Some(to_storage_u64(lag_ms)?), None),
+        Lag::Unknown { reason } => ("unknown", None, reason.map(|reason| reason.as_str())),
+    };
+    let warning_kind = first_warning_kind(counts);
+    sqlx::query(
+        "INSERT INTO rollout_source_health (source_session_id, health_status, enabled, readable, lag_kind, lag_ms, lag_reason, warning_count, unknown_event_count, parse_failure_count, cursor_rebuild_count, clock_anomaly_count, source_unreadable_count, source_missing_count, partial_reason, last_event_at_ms, last_observed_at_ms, last_committed_at_ms, observation_state, observation_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET health_status = excluded.health_status, enabled = excluded.enabled, readable = excluded.readable, lag_kind = excluded.lag_kind, lag_ms = excluded.lag_ms, lag_reason = excluded.lag_reason, warning_count = rollout_source_health.warning_count + excluded.warning_count, unknown_event_count = rollout_source_health.unknown_event_count + excluded.unknown_event_count, parse_failure_count = rollout_source_health.parse_failure_count + excluded.parse_failure_count, cursor_rebuild_count = rollout_source_health.cursor_rebuild_count + excluded.cursor_rebuild_count, clock_anomaly_count = rollout_source_health.clock_anomaly_count + excluded.clock_anomaly_count, source_unreadable_count = rollout_source_health.source_unreadable_count + excluded.source_unreadable_count, source_missing_count = rollout_source_health.source_missing_count + excluded.source_missing_count, partial_reason = COALESCE(excluded.partial_reason, rollout_source_health.partial_reason), last_event_at_ms = COALESCE(excluded.last_event_at_ms, rollout_source_health.last_event_at_ms), last_observed_at_ms = MAX(rollout_source_health.last_observed_at_ms, excluded.last_observed_at_ms), last_committed_at_ms = MAX(rollout_source_health.last_committed_at_ms, excluded.last_committed_at_ms), observation_state = excluded.observation_state, observation_sequence = excluded.observation_sequence",
+    )
+    .bind(health.source_session_id)
+    .bind(health.status.as_str())
+    .bind(health.enabled)
+    .bind(health.readable)
+    .bind(lag_kind)
+    .bind(lag_ms)
+    .bind(lag_reason)
+    .bind(warning_count)
+    .bind(to_storage_u64(counts.unknown_event)?)
+    .bind(to_storage_u64(counts.parse_failure)?)
+    .bind(to_storage_u64(counts.cursor_rebuild)?)
+    .bind(to_storage_u64(counts.clock_anomaly)?)
+    .bind(to_storage_u64(counts.source_unreadable)?)
+    .bind(to_storage_u64(counts.source_missing)?)
+    .bind(health.partial_reason.map(|reason| reason.as_str()))
+    .bind(health.event_at_ms)
+    .bind(health.observed_at_ms)
+    .bind(health.committed_at_ms)
+    .bind(health.observation_state.as_str())
+    .bind(to_storage_u64(observation_sequence)?)
+    .execute(&mut **transaction)
+    .await
+    .map_err(store_database_error)?;
+
+    sqlx::query(
+        "INSERT INTO rollout_source_observations (source_session_id, observation_sequence, observation_state, successful, event_at_ms, observed_at_ms, committed_at_ms, lag_kind, lag_ms, lag_reason, warning_kind, warning_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(health.source_session_id)
+    .bind(to_storage_u64(observation_sequence)?)
+    .bind(health.observation_state.as_str())
+    .bind(health.successful)
+    .bind(health.event_at_ms)
+    .bind(health.observed_at_ms)
+    .bind(health.committed_at_ms)
+    .bind(lag_kind)
+    .bind(lag_ms)
+    .bind(lag_reason)
+    .bind(warning_kind.map(WarningKind::as_str))
+    .bind(warning_kind.map(WarningKind::label))
+    .execute(&mut **transaction)
+    .await
+    .map_err(store_database_error)?;
+    Ok(())
+}
+
+fn first_warning_kind(counts: WarningCounts) -> Option<WarningKind> {
+    WarningKind::all()
+        .into_iter()
+        .find(|kind| counts.get(*kind) > 0)
 }
 
 async fn persist_rollout_cursor(

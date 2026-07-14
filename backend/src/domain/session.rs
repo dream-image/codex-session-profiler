@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::domain::normalized_event::SourceSessionId;
+use crate::domain::source_health::SourceHealth;
 use crate::privacy::SafeTitle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,6 +30,7 @@ pub struct SessionRecord {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub archived: bool,
+    pub health: SourceHealth,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

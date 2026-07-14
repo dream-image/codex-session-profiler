@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
@@ -9,12 +10,17 @@ use crate::domain::session::{
     IgnoredId, IgnoredSessionRecord, RecordId, ScanGeneration, ScanProgress, ScanState,
     SessionRecord,
 };
+use crate::domain::source_health::{
+    HealthStatus, Lag, LagUnknownReason, ObservationState, SourceHealth, SourceHealthParts,
+    WarningCounts, WarningKind,
+};
 use crate::store::{StoreError, StoreReply};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct CatalogDbSnapshot {
     pub revision: u64,
     pub scan: ScanState,
+    pub rollout: SourceHealth,
     pub sessions: Vec<SessionRecord>,
     pub ignored: Vec<IgnoredSessionRecord>,
 }
@@ -75,8 +81,11 @@ impl CatalogQuery {
             progress,
         )?;
 
+        let health_by_session = load_source_health(&mut transaction).await?;
+        let rollout = aggregate_source_health(health_by_session.values());
+
         let session_rows = sqlx::query(
-            "SELECT record_id, short_id, display_title, explicit_title IS NOT NULL AS has_explicit_title, created_at_ms, updated_at_ms, archived FROM session_catalog ORDER BY archived ASC, updated_at_ms DESC, record_id ASC",
+            "SELECT record_id, source_session_id, short_id, display_title, explicit_title IS NOT NULL AS has_explicit_title, created_at_ms, updated_at_ms, archived FROM session_catalog ORDER BY archived ASC, updated_at_ms DESC, record_id ASC",
         )
         .fetch_all(&mut *transaction)
         .await
@@ -84,6 +93,9 @@ impl CatalogQuery {
         let sessions = session_rows
             .into_iter()
             .map(|row| {
+                let source_session_id: String = row
+                    .try_get("source_session_id")
+                    .map_err(store_database_error)?;
                 Ok(SessionRecord {
                     record_id: parse_record_id(
                         row.try_get("record_id").map_err(store_database_error)?,
@@ -96,6 +108,10 @@ impl CatalogQuery {
                     created_at_ms: row.try_get("created_at_ms").map_err(store_database_error)?,
                     updated_at_ms: row.try_get("updated_at_ms").map_err(store_database_error)?,
                     archived: row.try_get("archived").map_err(store_database_error)?,
+                    health: health_by_session
+                        .get(&source_session_id)
+                        .cloned()
+                        .unwrap_or_else(SourceHealth::disabled),
                 })
             })
             .collect::<StoreReply<Vec<_>>>()?;
@@ -123,9 +139,202 @@ impl CatalogQuery {
         Ok(CatalogDbSnapshot {
             revision,
             scan,
+            rollout,
             sessions,
             ignored,
         })
+    }
+}
+
+async fn load_source_health(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> StoreReply<HashMap<String, SourceHealth>> {
+    let rows = sqlx::query(SOURCE_HEALTH_SELECT)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(store_database_error)?;
+    rows.into_iter()
+        .map(|row| {
+            let source_session_id = row
+                .try_get("source_session_id")
+                .map_err(store_database_error)?;
+            Ok((source_session_id, decode_source_health_row(&row)?))
+        })
+        .collect()
+}
+
+pub(crate) const SOURCE_HEALTH_SELECT: &str = "SELECT source_session_id, health_status, enabled, readable, lag_kind, lag_ms, lag_reason, warning_count, unknown_event_count, parse_failure_count, cursor_rebuild_count, clock_anomaly_count, source_unreadable_count, source_missing_count, partial_reason, last_event_at_ms, last_observed_at_ms, last_committed_at_ms, observation_state, observation_sequence FROM rollout_source_health";
+
+pub(crate) fn decode_source_health_row(row: &SqliteRow) -> StoreReply<SourceHealth> {
+    let counts = WarningCounts {
+        unknown_event: from_storage_u64(
+            row.try_get("unknown_event_count")
+                .map_err(store_database_error)?,
+        )?,
+        parse_failure: from_storage_u64(
+            row.try_get("parse_failure_count")
+                .map_err(store_database_error)?,
+        )?,
+        cursor_rebuild: from_storage_u64(
+            row.try_get("cursor_rebuild_count")
+                .map_err(store_database_error)?,
+        )?,
+        clock_anomaly: from_storage_u64(
+            row.try_get("clock_anomaly_count")
+                .map_err(store_database_error)?,
+        )?,
+        source_unreadable: from_storage_u64(
+            row.try_get("source_unreadable_count")
+                .map_err(store_database_error)?,
+        )?,
+        source_missing: from_storage_u64(
+            row.try_get("source_missing_count")
+                .map_err(store_database_error)?,
+        )?,
+    };
+    let stored_warning_count =
+        from_storage_u64(row.try_get("warning_count").map_err(store_database_error)?)?;
+    if counts.total() != stored_warning_count {
+        return Err(StoreError::Database);
+    }
+    Ok(SourceHealth::from_parts(SourceHealthParts {
+        status: parse_health_status(
+            row.try_get::<String, _>("health_status")
+                .map_err(store_database_error)?,
+        )?,
+        enabled: row.try_get("enabled").map_err(store_database_error)?,
+        readable: row.try_get("readable").map_err(store_database_error)?,
+        lag: parse_lag(
+            row.try_get::<String, _>("lag_kind")
+                .map_err(store_database_error)?,
+            row.try_get("lag_ms").map_err(store_database_error)?,
+            row.try_get("lag_reason").map_err(store_database_error)?,
+        )?,
+        counts,
+        partial_reason: row
+            .try_get::<Option<String>, _>("partial_reason")
+            .map_err(store_database_error)?
+            .map(parse_warning_kind)
+            .transpose()?,
+        last_event_at_ms: row
+            .try_get("last_event_at_ms")
+            .map_err(store_database_error)?,
+        last_observed_at_ms: row
+            .try_get("last_observed_at_ms")
+            .map_err(store_database_error)?,
+        last_committed_at_ms: row
+            .try_get("last_committed_at_ms")
+            .map_err(store_database_error)?,
+        observation_state: parse_observation_state(
+            row.try_get::<String, _>("observation_state")
+                .map_err(store_database_error)?,
+        )?,
+        observation_sequence: from_storage_u64(
+            row.try_get("observation_sequence")
+                .map_err(store_database_error)?,
+        )?,
+    }))
+}
+
+fn aggregate_source_health<'a>(healths: impl Iterator<Item = &'a SourceHealth>) -> SourceHealth {
+    let mut aggregate: Option<SourceHealth> = None;
+    for health in healths {
+        let Some(current) = aggregate.as_mut() else {
+            aggregate = Some(health.clone());
+            continue;
+        };
+        current.status = aggregate_health_status(current.status, health.status);
+        current.enabled |= health.enabled;
+        current.readable |= health.readable;
+        current.warning_count = current.warning_count.saturating_add(health.warning_count);
+        let counts = current.warning_counts().merge(health.warning_counts());
+        current.warnings = crate::domain::source_health::warning_summaries(counts);
+        current.partial_reason = current.partial_reason.or(health.partial_reason);
+        current.last_event_at_ms = max_optional(current.last_event_at_ms, health.last_event_at_ms);
+        current.last_observed_at_ms =
+            max_optional(current.last_observed_at_ms, health.last_observed_at_ms);
+        current.last_committed_at_ms =
+            max_optional(current.last_committed_at_ms, health.last_committed_at_ms);
+        if health.observation_sequence >= current.observation_sequence {
+            current.lag = health.lag;
+            current.observation_state = health.observation_state;
+            current.observation_sequence = health.observation_sequence;
+        }
+    }
+    aggregate.unwrap_or_else(SourceHealth::disabled)
+}
+
+fn aggregate_health_status(left: HealthStatus, right: HealthStatus) -> HealthStatus {
+    if left == HealthStatus::Offline {
+        return right;
+    }
+    if right == HealthStatus::Offline {
+        return left;
+    }
+    crate::domain::source_health::aggregate_status(left, right)
+}
+
+fn max_optional(left: Option<i64>, right: Option<i64>) -> Option<i64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.max(right)),
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (None, None) => None,
+    }
+}
+
+fn parse_health_status(value: String) -> StoreReply<HealthStatus> {
+    match value.as_str() {
+        "collecting" => Ok(HealthStatus::Collecting),
+        "active" => Ok(HealthStatus::Active),
+        "idle" => Ok(HealthStatus::Idle),
+        "completed" => Ok(HealthStatus::Completed),
+        "partial" => Ok(HealthStatus::Partial),
+        "offline" => Ok(HealthStatus::Offline),
+        _ => Err(StoreError::Database),
+    }
+}
+
+fn parse_lag(kind: String, lag_ms: Option<i64>, reason: Option<String>) -> StoreReply<Lag> {
+    match kind.as_str() {
+        "reliable" => Ok(Lag::Reliable {
+            lag_ms: from_storage_u64(lag_ms.ok_or(StoreError::Database)?)?,
+        }),
+        "unknown" => Ok(Lag::Unknown {
+            reason: reason.map(parse_lag_reason).transpose()?,
+        }),
+        _ => Err(StoreError::Database),
+    }
+}
+
+fn parse_lag_reason(value: String) -> StoreReply<LagUnknownReason> {
+    match value.as_str() {
+        "clock_anomaly" => Ok(LagUnknownReason::ClockAnomaly),
+        "source_unreadable" => Ok(LagUnknownReason::SourceUnreadable),
+        "source_missing" => Ok(LagUnknownReason::SourceMissing),
+        _ => Err(StoreError::Database),
+    }
+}
+
+fn parse_warning_kind(value: String) -> StoreReply<WarningKind> {
+    match value.as_str() {
+        "unknown_event" => Ok(WarningKind::UnknownEvent),
+        "parse_failure" => Ok(WarningKind::ParseFailure),
+        "cursor_rebuild" => Ok(WarningKind::CursorRebuild),
+        "clock_anomaly" => Ok(WarningKind::ClockAnomaly),
+        "source_unreadable" => Ok(WarningKind::SourceUnreadable),
+        "source_missing" => Ok(WarningKind::SourceMissing),
+        _ => Err(StoreError::Database),
+    }
+}
+
+fn parse_observation_state(value: String) -> StoreReply<ObservationState> {
+    match value.as_str() {
+        "startup" => Ok(ObservationState::Startup),
+        "reconcile" => Ok(ObservationState::Reconcile),
+        "watcher" => Ok(ObservationState::Watcher),
+        "unreadable" => Ok(ObservationState::Unreadable),
+        "missing" => Ok(ObservationState::Missing),
+        _ => Err(StoreError::Database),
     }
 }
 

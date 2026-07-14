@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::domain::normalized_event::NormalizedEvent;
 use crate::domain::session::ScanGeneration;
+use crate::domain::source_health::SourceHealthUpdate;
 use crate::store::{CommitAck, StoreError, StoreHandle};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -110,9 +111,10 @@ impl RolloutCommitSink for StoreHandleRolloutWriter {
         let mut committed_revision = None;
         let fact_count = batch.events.len() as u64;
         for event in batch.events {
+            let health = SourceHealthUpdate::for_event(&event);
             let ack: CommitAck = self
                 .store
-                .ingest_rollout(self.generation, event, batch.cursor.clone())
+                .ingest_rollout_with_health(self.generation, event, batch.cursor.clone(), health)
                 .await
                 .map_err(|error: StoreError| match error {
                     StoreError::WriterStopped | StoreError::Database => {
