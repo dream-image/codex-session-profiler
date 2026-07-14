@@ -9,9 +9,9 @@
 
 - [x] **SRC-01**: 用户打开面板后可以自动发现本机 Codex Desktop 的活动与历史 session
 - [x] **SRC-02**: 用户可以近实时看到 rollout 新事件，无需手动刷新或重新导入 session
-- [ ] **SRC-03**: 用户可以选择启用本地 OTLP 接收，以获得 API 请求和工具调用的精确耗时
+- [x] **SRC-03**: 用户可以选择启用本地 OTLP 接收，以获得 API 请求和工具调用的精确耗时
 - [x] **SRC-04**: 用户可以看到每个数据源的启用状态、采集延迟、断流和兼容性状态
-- [ ] **SRC-05**: 用户看到的 rollout 与 OTLP 数据只在身份明确匹配时合并，不确定事件不会错误归入其他 session
+- [x] **SRC-05**: 用户看到的 rollout 与 OTLP 数据只在身份明确匹配时合并，不确定事件不会错误归入其他 session
 
 ### Analysis
 
@@ -72,9 +72,9 @@
 |-------------|-------|--------|
 | SRC-01 | Phase 1 | Complete |
 | SRC-02 | Phase 2 | Complete |
-| SRC-03 | Phase 3 | Pending |
+| SRC-03 | Phase 3 | Complete |
 | SRC-04 | Phase 2 | Complete |
-| SRC-05 | Phase 3 | Pending |
+| SRC-05 | Phase 3 | Complete |
 | ANLY-01 | Phase 4 | Pending |
 | ANLY-02 | Phase 4 | Pending |
 | ANLY-03 | Phase 4 | Pending |
@@ -100,4 +100,4 @@
 
 ---
 *Requirements defined: 2026-07-14*
-*Last updated: 2026-07-15 after Phase 2 completion*
+*Last updated: 2026-07-15 after Phase 3 completion*

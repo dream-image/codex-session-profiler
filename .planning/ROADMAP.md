@@ -22,7 +22,7 @@
 
 - [x] **Phase 1: 安全 Session 目录** - 交付首个可运行切片，并固定长期隐私、事件、存储、投影和 API 边界 (completed 2026-07-14)
 - [x] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力 (completed 2026-07-15)
-- [ ] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据
+- [x] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据 (completed 2026-07-15)
 - [ ] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总
 - [ ] **Phase 5: 交互时间线与历史回看** - 完成实时与历史 session 的完整分析主路径
 
@@ -159,15 +159,15 @@ Plans:
   2. 用户可以辨认 OTLP 是否生效及其批次延迟，配置冲突或不兼容时会安全降级而不是覆盖现有数据。
   3. rollout 与 OTLP 只有在 session、turn 或 call 身份明确匹配时才合并；无法确定的事件保持 unmatched，不会改变任何其他 session 的结果。
 
-**Plans**: 0/4 plans executed
+**Plans**: 4/4 plans executed
 **UI hint**: yes
 
 Plans:
 
-- [ ] 03-01-PLAN.md — OTLP loopback receiver、配置与边界
-- [ ] 03-02-PLAN.md — OTLP 脱敏解码、精确 evidence 与存储
-- [ ] 03-03-PLAN.md — exact-first identity correlation 与健康 API
-- [ ] 03-04-PLAN.md — OTLP 启用 UI、证据状态与浏览器 smoke
+- [x] 03-01-PLAN.md — OTLP loopback receiver、配置与边界
+- [x] 03-02-PLAN.md — OTLP 脱敏解码、精确 evidence 与存储
+- [x] 03-03-PLAN.md — exact-first identity correlation 与健康 API
+- [x] 03-04-PLAN.md — OTLP 启用 UI、证据状态与浏览器 smoke
 
 ### Phase 4: 可信五阶段分析
 
