@@ -183,8 +183,15 @@ Plans:
   3. session 汇总只累计各个活动 turn，不会把两次用户提问之间的空闲算入执行耗时。
   4. 用户可以查看 session 与 turn 的阶段耗时和占比，并定位最慢阶段、API 请求、工具调用及未知区间。
 
-**Plans**: TBD
+**Plans**: 0/4 plans executed
 **UI hint**: yes
+
+Plans:
+
+- [ ] 04-01-PLAN.md — 五阶段 projection 与互斥区间引擎
+- [ ] 04-02-PLAN.md — session analysis API 与跨 session 隔离
+- [ ] 04-03-PLAN.md — 选中 Session 分析面板
+- [ ] 04-04-PLAN.md — Phase 4 全量验证与追踪闭环
 
 ### Phase 5: 交互时间线与历史回看
 
