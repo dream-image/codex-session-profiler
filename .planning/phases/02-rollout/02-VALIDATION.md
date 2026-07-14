@@ -1,7 +1,7 @@
 ---
 phase: 02
 slug: rollout
-status: draft
+status: planned
 nyquist_compliant: false
 wave_0_complete: false
 created: 2026-07-14
@@ -21,41 +21,68 @@ created: 2026-07-14
 
 ## Sampling Rate
 
-- **After every task commit:** Run `cargo test --manifest-path backend/Cargo.toml rollout -q`
-- **After every plan wave:** Run `cargo test --manifest-path backend/Cargo.toml --all-targets`
-- **Before `$gsd-verify-work`:** Run the full backend suite, frontend build, and browser smoke.
+- **After every task commit:** Run the task command below, then `cargo test --manifest-path backend/Cargo.toml rollout -q` for backend tasks.
+- **After every plan wave:** Run `cargo test --manifest-path backend/Cargo.toml --all-targets` and the frontend build after Plan 08–10.
+- **Before `$gsd-verify-work`:** Run the full backend suite, frontend lint/build, `scripts/smoke-e2e all`, and the manual macOS source check.
 - **Max feedback latency:** 60 seconds
 
 ## Per-Task Verification Map
 
 | Task ID | Plan | Wave | Requirement | Test Type | Automated Command | Status |
 |---------|------|------|-------------|-----------|-------------------|--------|
-| 02-01-01 | 01 | 1 | SRC-02, HIST-02 | integration | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line -q` | ⬜ pending |
-| 02-01-02 | 01 | 1 | SRC-02, HIST-02 | integration | `cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup -q` | ⬜ pending |
-| 02-02-01 | 02 | 2 | SRC-04, ANLY-06 | integration/API | `cargo test --manifest-path backend/Cargo.toml source_health_snapshot -q` | ⬜ pending |
-| 02-02-02 | 02 | 2 | ANLY-06, PRIV-01 | integration/privacy | `cargo test --manifest-path backend/Cargo.toml rollout_warning_privacy -q` | ⬜ pending |
-| 02-03-01 | 03 | 3 | LIVE-01 | build/smoke | `npm --prefix frontend run build` | ⬜ pending |
+| 02-01-01 | 01 | 0 | SRC-02, HIST-02 | TDD RED/integration | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact` | ⬜ red contract pending |
+| 02-02-01 | 02 | 1 | SRC-02, HIST-02 | compile/schema | `cargo fmt --manifest-path backend/Cargo.toml --all -- --check && cargo check --manifest-path backend/Cargo.toml --all-targets` | ⬜ pending |
+| 02-03-01 | 03 | 2 | SRC-02, HIST-02 | integration | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact` | ⬜ pending |
+| 02-04-01 | 04 | 3 | SRC-02, HIST-02 | compile/static | `cargo check --manifest-path backend/Cargo.toml --all-targets && cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` | ⬜ pending |
+| 02-05-01 | 05 | 4 | HIST-02 | recovery integration | `cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup --exact` | ⬜ pending |
+| 02-06-01 | 06 | 5 | SRC-02, ANLY-06, HIST-02 | recovery/privacy integration | `cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup --exact && cargo test --manifest-path backend/Cargo.toml rollout_warning_privacy --exact` | ⬜ pending |
+| 02-07-01 | 07 | 6 | SRC-04, ANLY-06 | compile/domain | `cargo fmt --manifest-path backend/Cargo.toml --all -- --check && cargo check --manifest-path backend/Cargo.toml --all-targets` | ⬜ pending |
+| 02-07-02 | 07 | 6 | SRC-04, ANLY-06 | projection integration | `cargo test --manifest-path backend/Cargo.toml source_health_snapshot --exact` | ⬜ pending |
+| 02-07-03 | 07 | 6 | SRC-04, ANLY-06 | API/privacy integration | `cargo test --manifest-path backend/Cargo.toml source_health_snapshot --exact && cargo test --manifest-path backend/Cargo.toml rollout_warning_privacy --exact` | ⬜ pending |
+| 02-08-01 | 08 | 7 | LIVE-01, SRC-04 | frontend lint/build | `npm --prefix frontend run lint && npm --prefix frontend run build` | ⬜ pending |
+| 02-09-01 | 09 | 8 | LIVE-01, SRC-04, ANLY-06 | frontend lint/build | `npm --prefix frontend run lint && npm --prefix frontend run build` | ⬜ pending |
+| 02-10-01 | 10 | 9 | LIVE-01, SRC-04, ANLY-06 | frontend smoke | `npm --prefix frontend run lint && npm --prefix frontend run build && scripts/smoke-e2e all` | ⬜ pending |
 
 ## Wave 0 Requirements
 
-- [ ] Redacted fixtures for active JSONL, partial final line, malformed line, unknown event, lifecycle variants, terminal/interrupted state, archive `.jsonl.zst`, and active-to-archive transition.
-- [ ] Cursor/reconcile harness for append, truncate, replacement, rename, and restart without touching the real Codex directory.
-- [ ] Source-health DTO fixture covering lag `unknown`, warning counts, `partial`, and `offline`.
-- [ ] Frontend polling/selection smoke path for stable `recordId` selection and last-snapshot retention.
+- [ ] Plan 02-01 creates redacted active JSONL, partial-line, restart, and privacy-canary fixtures plus the isolated harness.
+- [ ] Plan 02-06 extends the same harness with malformed/unknown/schema-drift, lifecycle status, truncate/replacement/rename, zstd, and active-to-archive overlap fixtures.
+- [ ] Plan 02-07 creates the source-health contract fixture for lag `unknown`, warning counts, partial, and offline.
+- [ ] Plan 02-10 provides the frontend browser/API smoke path for stable `recordId` selection and last-snapshot retention.
 
 ## Manual-Only Verifications
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|-----------|-------------------|
-| Real Codex Desktop rollout compatibility | SRC-02, SRC-04, HIST-02 | Installed Desktop fixture schema and macOS sleep/rename behavior are not guaranteed by repository fixtures | Run against a redacted fixture derived from the target Desktop build; append, rotate, compress, restart, and confirm no duplicate facts or sensitive正文. |
+| Real Codex Desktop rollout compatibility | SRC-02, SRC-04, HIST-02 | Installed Desktop fixture schema and macOS sleep/rename behavior are not guaranteed by repository fixtures | Run the built profiler against a redacted fixture derived from the target Desktop build; append, rotate, compress, sleep/wake, restart, and confirm no duplicate facts, correct health transitions, and no sensitive正文. |
+
+## Source Coverage Audit
+
+| Source | Item | Plan | Status |
+|--------|------|------|--------|
+| GOAL | Multiple-session near-real-time observation with source health and completeness | 02-03, 02-07, 02-08, 02-09, 02-10 | COVERED |
+| REQ | SRC-02 | 02-01, 02-03, 02-04, 02-06 | COVERED |
+| REQ | SRC-04 | 02-07, 02-08, 02-09, 02-10 | COVERED |
+| REQ | ANLY-06 | 02-06, 02-07, 02-09, 02-10 | COVERED |
+| REQ | LIVE-01 | 02-08, 02-09, 02-10 | COVERED |
+| REQ | HIST-02 | 02-01, 02-02, 02-03, 02-04, 02-05, 02-06 | COVERED |
+| RESEARCH | bounded active tail, complete-line cursor, replacement/truncate recovery | 02-03, 02-06 | COVERED |
+| RESEARCH | notify wake-up plus periodic reconcile | 02-04 | COVERED |
+| RESEARCH | zstd sequential replay and active/archive deduplication | 02-05, 02-06 | COVERED |
+| RESEARCH | backend health precedence, lag unknown, structured warnings | 02-07 | COVERED |
+| RESEARCH | DTO-only polling, recordId selection, browser smoke | 02-08, 02-09, 02-10 | COVERED |
+| CONTEXT | D-01–D-09 rollout parsing, privacy, cursor, identity, replay | 02-01–02-06 | COVERED |
+| CONTEXT | D-10–D-13 backend health and lag semantics | 02-07 | COVERED |
+| CONTEXT | D-14–D-16 selection, polling, and failure retention | 02-08–02-10 | COVERED |
 
 ## Validation Sign-Off
 
-- [ ] All tasks have automated verification or Wave 0 dependencies
-- [ ] Sampling continuity has no 3 consecutive tasks without automated verification
-- [ ] Wave 0 covers all missing fixture references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 60s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] Every actual plan task has an explicit automated command.
+- [x] Sampling continuity has no 3 consecutive tasks without automated verification.
+- [x] The validation matrix includes frontend smoke and the Wave 0 red-test/harness dependency.
+- [x] No watch-mode flags.
+- [x] Feedback latency is designed to stay below 60 seconds.
+- [ ] Wave 0 fixture and harness artifacts exist and pass.
+- [ ] `nyquist_compliant: true` can be set after execution evidence is recorded.
 
-**Approval:** pending
+**Approval:** pending execution

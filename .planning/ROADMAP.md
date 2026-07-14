@@ -104,13 +104,19 @@ Plans:
   3. 用户可以看到 rollout 来源的启用状态、采集延迟、断流和兼容性，并在缺失、重建、未知 schema、时钟异常或离线时看到明确警告。
   4. 应用重启后会从已提交游标继续采集，实时与历史事件各自只出现一次，已有 session 仍可选择。
 
-**Plans:** 4 plans
+**Plans:** 10 plans
 
 Plans:
 - [ ] 02-01-PLAN.md — 活跃 rollout 完整行 tail、事务游标与近实时提交
-- [ ] 02-02-PLAN.md — notify 唤醒、reconcile、归档恢复与跨文件去重
-- [ ] 02-03-PLAN.md — 来源健康、延迟、告警与 partial/offline API
-- [ ] 02-04-PLAN.md — 多 session 稳定选择、健康 UI 与 polling smoke
+- [ ] 02-02-PLAN.md — rollout 生命周期事实、canonical source_revision 与事务游标合同
+- [ ] 02-03-PLAN.md — active JSONL tail 与 committed polling
+- [ ] 02-04-PLAN.md — notify 唤醒与权威 reconcile
+- [ ] 02-05-PLAN.md — 归档 replay 与 active/archive 跨文件去重
+- [ ] 02-06-PLAN.md — 恢复、兼容告警与隐私 fixture matrix
+- [ ] 02-07-PLAN.md — 来源健康、延迟、告警与 partial/offline API
+- [ ] 02-08-PLAN.md — 前端健康 DTO、polling 与 recordId 选择
+- [ ] 02-09-PLAN.md — 多 session 稳定选择与健康 UI
+- [ ] 02-10-PLAN.md — 前端 polling smoke
 **UI hint**: yes
 
 ### Phase 3: OTLP 精确增强

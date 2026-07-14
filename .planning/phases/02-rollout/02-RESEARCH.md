@@ -227,7 +227,7 @@ This is only the wake-up registration; the callback must enqueue a reconcile req
 | `partial` | missing boundary, cursor rebuild, parse/schema warning affecting usable completeness, or clock anomaly | reconciliation proves complete health; warnings remain auditable |
 | `offline` | source disappears/unreadable or watcher/reconcile cannot successfully inspect it | successful reconcile/read restores source reachability |
 
-The state table is a project recommendation; exact threshold and hysteresis are not externally standardized.[ASSUMED]
+The selected project thresholds are a project policy: reconcile every 2 seconds, enter `idle` after 5 seconds without a committed event while readable, and enter `offline` after 3 failed reconciles or 15 seconds without a successful source observation.[VERIFIED: D-11 + 02-07-PLAN.md]
 
 ### Pattern 4: Stable Selection over Atomic Snapshots
 
@@ -369,30 +369,27 @@ The fields are Apple-only metadata accessors; use them internally and do not exp
 |---|-------|---------|---------------|
 | A1 | New implementation files may be split into `rollout_tail.rs`, `file_cursor.rs`, `watcher.rs` and `source_health.rs` while preserving current module boundaries. | Recommended Project Structure | Planner may create unnecessary modules or duplicate existing owner logic. |
 | A2 | Recommended health precedence is `offline > partial > collecting/active/idle/completed`. | Pattern 3 | UI could hide a stronger warning or require a separate status/quality pair. |
-| A3 | Exact idle threshold, reconcile interval and offline hysteresis must be selected during implementation/verification; no external standard fixes them. | Pattern 3, Open Questions | Too short causes flapping; too long delays visible source failure. |
-| A4 | Where Codex lacks a durable event ordinal, a composite fallback based on source identity and line offset can preserve safe replay semantics. | Summary, Pattern 2, Pitfalls | Active/archive copies may not deduplicate unless fixtures prove the identity policy. |
+| A3 | Phase 2 uses a 2-second reconcile, 5-second readable idle threshold, and offline after 3 failed reconciles or 15 seconds without a successful observation. | Pattern 3 | These are project policy values and remain subject to manual macOS validation. |
+| A4 | Where Codex lacks a durable event ordinal, a versioned logical complete-line ordinal can be replayed from zero for both active and archive content. | Summary, Pattern 2, Pitfalls | The overlap fixture must prove identical content produces one fact. |
 | A5 | Existing frontend polling can carry the new source-health fields without introducing a new real-time transport. | Architectural Responsibility Map | API envelope or UI state changes may require a small polling model extension. |
 | A6 | The installed Codex Desktop rollout directory and lifecycle fixture corpus are unavailable in this session, so redacted fixtures are an acceptable fallback until manual validation. | Environment Availability, Wave 0 Gaps | Parser compatibility may be incomplete for the target Desktop build. |
 | A7 | The proposed cursor/reconcile harness and source-health contract fixture are required Wave 0 additions rather than existing infrastructure. | Wave 0 Gaps | Plans may otherwise omit the failure-injection coverage needed for HIST-02 and ANLY-06. |
 | A8 | The stated validity windows are estimates: filesystem/library guidance is stable longer than Codex rollout schema assumptions. | Metadata | Research may become stale sooner if Desktop changes its persistence format. |
-| A9 | The target Desktop exposes either a durable ordinal/event ID or enough stable metadata for the fallback identity policy. | Open Questions | If neither exists, active/archive deduplication needs a user-visible partial boundary or a different identity contract. |
+| A9 | The target Desktop either exposes a durable ordinal/event sequence or can be assigned a versioned logical complete-line ordinal from the rollout stream. | Resolved source-revision contract | The fallback is path-independent and is verified by active/archive overlap fixtures. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Which durable rollout field is available as `source_revision` for the target Desktop build?**
-   - What we know: current Phase 1 uses timestamp as revision; project research identifies rollout ordinal where available and offset-based fallback for older files.[VERIFIED: codex_catalog.rs + .planning/research/PITFALLS.md]
-   - What's unclear: exact field presence and stability in the installed Codex Desktop fixtures.[VERIFIED: local codebase has no lifecycle fixture]
-   - Recommendation: make ordinal/explicit source event ID first choice; otherwise use a versioned fallback identity and prove active/archive deduplication with real redacted fixtures.[ASSUMED]
+1. **Which durable rollout field is available as `source_revision` for the target Desktop build? — RESOLVED**
+   - Evidence: the local adapter currently sees the outer `session_meta` timestamp only, while the architecture and pitfalls research identify a durable ordinal when present and require a canonical source id plus available ordinal.[VERIFIED: backend/src/source/codex_catalog.rs; .planning/research/ARCHITECTURE.md; .planning/research/PITFALLS.md]
+   - Decision: `source_revision` is a bounded versioned logical revision, never a path or byte offset. Use `o1:<ordinal>` when the rollout exposes an ordinal/event sequence; otherwise use `l1:<complete-line-ordinal>`, counting complete lines from the logical session start. The active tail persists the logical line ordinal with its cursor; archive replay starts at zero, so overlapping active/archive content produces the same revision. File path, physical identity, and byte offset remain cursor metadata only.[VERIFIED: D-03/D-06/D-07/D-09]
 
-2. **What thresholds should define idle and offline?**
-   - What we know: `idle` must not mean offline; offline requires unreadable/missing source or failed watcher/reconcile.[VERIFIED: D-11]
-   - What's unclear: target UX latency and behavior across macOS sleep/wake.[VERIFIED: CONTEXT.md leaves thresholds discretionary]
-   - Recommendation: start with a 2-second reconcile interval, mark idle after 5 seconds without a committed event while the source remains readable, and mark offline after 3 failed reconciles or 15 seconds without a successful source observation; validate against fixtures and sleep/rename tests.[ASSUMED]
+2. **What thresholds should define idle and offline? — RESOLVED**
+   - Evidence: D-11 separates readable silence from source loss and leaves the numeric policy to implementation; the plan already selects a short reconcile period and hysteresis.[VERIFIED: D-11; 02-03-PLAN.md]
+   - Decision: reconcile every 2 seconds; enter `idle` after 5 seconds without a committed event while the source remains readable; enter `offline` after 3 failed reconciles or 15 seconds without a successful source observation. Tests cover each boundary and sleep/rename recovery remains a manual macOS validation step.[VERIFIED: D-10/D-11/D-13]
 
-3. **Which rollout lifecycle variants are required for `session`, `turn`, and `item`?**
-   - What we know: Phase 2 must collect lifecycle and allowlist metadata while skipping unknown events.[VERIFIED: D-01/D-02]
-   - What's unclear: current Desktop's exact discriminators, legacy aliases and terminal/interrupted forms are not represented in the Phase 1 adapter.[VERIFIED: backend/src/source/codex_catalog.rs]
-   - Recommendation: build a redacted fixture matrix from the installed Desktop, model unknown/legacy variants explicitly, and do not lock the DTO to a complete upstream enum.[VERIFIED: .planning/research/PITFALLS.md]
+3. **Which rollout lifecycle variants are required for `session`, `turn`, and `item`? — RESOLVED**
+   - Evidence: local validation of Codex 0.144.2 found the rollout outer discriminators `session_meta`, `task_started`, `task_complete`, and `response_item`; the architecture mapping assigns them to session observation, turn start/end, and redacted item lifecycle metadata. The rollout format is internal and history mode can omit item details.[VERIFIED: .planning/research/ARCHITECTURE.md; .planning/research/PITFALLS.md]
+   - Decision: the allowlist covers `session_meta`; `task_started`; `task_complete` including terminal, interrupted, failed, and cancelled status values when present; and `response_item` with safe item type/status/timestamp/id fields. Legacy or newly introduced discriminators remain an unknown-event warning and do not enter the normalized DTO. The fixture matrix includes every accepted variant plus missing/unknown status and schema-drift cases, so the DTO remains open-world without silently treating unsupported variants as complete.[VERIFIED: D-01/D-02/D-04]
 
 ## Environment Availability
 
@@ -488,7 +485,7 @@ The repository already has backend unit/integration tests and frontend build/lin
 
 ### Tertiary (LOW confidence)
 
-- Exact idle/offline thresholds, retry hysteresis and fallback identity when no rollout ordinal exists remain project-specific assumptions and require fixture/manual validation.[ASSUMED]
+- Retry hysteresis and the target Desktop's exact schema remain project-specific validation concerns; source-revision and health thresholds are fixed by the resolved Phase 2 contract.[ASSUMED]
 
 ## Metadata
 
