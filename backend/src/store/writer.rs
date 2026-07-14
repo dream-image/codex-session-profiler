@@ -16,7 +16,10 @@ use crate::domain::normalized_event::{
 };
 use crate::domain::session::{RecordId, ScanGeneration, ScanProgress, ScanReason, ScanState};
 use crate::projection::session_catalog::{apply_normalized_event, refresh_catalog_identity};
-use crate::store::{CommitAck, StoreCommand, StoreError, StoreHandle, StoreReply};
+use crate::store::{
+    ClearAllAck, ClearAllConflict, ClearAllPayload, ClearAllResult, CommitAck, RestoreAck,
+    RestorePayload, StoreCommand, StoreError, StoreHandle, StoreReply,
+};
 
 #[doc(hidden)]
 #[async_trait]
@@ -136,12 +139,12 @@ async fn run_writer(
                 let _ = reply.send(result);
             }
             StoreCommand::ClearAll { payload, reply } => {
-                let _ = payload;
-                let _ = reply.send(Err(StoreError::ManagementUnavailable));
+                let result = clear_all(&mut connection, payload).await;
+                let _ = reply.send(result);
             }
             StoreCommand::Restore { payload, reply } => {
-                let _ = payload;
-                let _ = reply.send(Err(StoreError::ManagementUnavailable));
+                let result = restore(&mut connection, payload).await;
+                let _ = reply.send(result);
             }
         }
     }
@@ -389,10 +392,118 @@ async fn delete_one(
         .await
         .map_err(store_database_error)?;
     transaction.commit().await.map_err(store_database_error)?;
-    let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-        .execute(&mut *connection)
-        .await;
+    checkpoint_wal(connection).await;
     Ok(CommitAck { revision })
+}
+
+async fn clear_all(
+    connection: &mut SqliteConnection,
+    payload: ClearAllPayload,
+) -> StoreReply<ClearAllResult> {
+    let _ = payload.confirmation;
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    let current_count = from_storage_u64(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM session_catalog")
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(store_database_error)?,
+    )?;
+    if state.revision != payload.expected_revision || current_count != payload.expected_count {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(ClearAllResult::Conflict(ClearAllConflict {
+            current_revision: state.revision,
+            current_count,
+        }));
+    }
+
+    let identities = sqlx::query_as::<_, (String, String)>(
+        "SELECT source_session_id, short_id FROM session_catalog ORDER BY source_session_id",
+    )
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    let ignored_at_ms = Utc::now().timestamp_millis();
+    for (source_session_id, short_id) in identities {
+        sqlx::query(
+            "INSERT OR IGNORE INTO ignored_sessions (ignored_id, source_session_id, short_id, ignored_at_ms) VALUES (?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(source_session_id)
+        .bind(short_id)
+        .bind(ignored_at_ms)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    }
+    sqlx::query("DELETE FROM normalized_events")
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM session_catalog")
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    let generation_fence = state
+        .accepted_generation
+        .max(state.generation_fence)
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query("UPDATE app_state SET revision = ?, generation_fence = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .bind(to_storage_u64(generation_fence)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    checkpoint_wal(connection).await;
+    Ok(ClearAllResult::Committed(ClearAllAck {
+        revision,
+        cleared_count: current_count,
+    }))
+}
+
+async fn restore(
+    connection: &mut SqliteConnection,
+    payload: RestorePayload,
+) -> StoreReply<RestoreAck> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    let deleted = sqlx::query("DELETE FROM ignored_sessions WHERE ignored_id = ?")
+        .bind(payload.ignored_id.0.to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?
+        .rows_affected();
+    if deleted == 0 {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Err(StoreError::RecordNotFound);
+    }
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    checkpoint_wal(connection).await;
+    Ok(RestoreAck {
+        revision,
+        restored_ignored_id: payload.ignored_id,
+    })
+}
+
+async fn checkpoint_wal(connection: &mut SqliteConnection) {
+    let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(connection)
+        .await;
 }
 
 #[derive(Clone, Copy)]

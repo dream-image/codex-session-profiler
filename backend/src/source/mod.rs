@@ -2,7 +2,7 @@ pub mod codex_catalog;
 
 use async_trait::async_trait;
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::domain::normalized_event::NormalizedEvent;
@@ -63,6 +63,7 @@ struct ScanRequest {
 #[derive(Clone)]
 pub struct CatalogScanHandle {
     sender: mpsc::Sender<ScanRequest>,
+    quiescence: std::sync::Arc<RwLock<()>>,
 }
 
 impl CatalogScanHandle {
@@ -91,9 +92,22 @@ impl CatalogScanHandle {
         Ok(CatalogScanWaiter { response })
     }
 
-    pub async fn rescan_and_wait(&self) -> Result<ScanProgress, SourceAdapterError> {
-        self.request(ScanReason::Rescan).await
+    pub async fn rescan_and_wait(
+        &self,
+        reason: ScanReason,
+    ) -> Result<ScanProgress, SourceAdapterError> {
+        self.request(reason).await
     }
+
+    pub async fn quiesce(&self) -> ScanQuiescenceLease {
+        ScanQuiescenceLease {
+            _guard: self.quiescence.clone().write_owned().await,
+        }
+    }
+}
+
+pub struct ScanQuiescenceLease {
+    _guard: OwnedRwLockWriteGuard<()>,
 }
 
 #[doc(hidden)]
@@ -124,16 +138,22 @@ pub fn spawn_catalog_scanner_owner(
     sink: SafeEventSink,
 ) -> (CatalogScannerOwner, CatalogScanHandle) {
     let (sender, mut receiver) = mpsc::channel::<ScanRequest>(8);
+    let quiescence = std::sync::Arc::new(RwLock::new(()));
+    let owner_quiescence = quiescence.clone();
     let task = tokio::spawn(async move {
         while let Some(request) = receiver.recv().await {
             let mut request = request;
             accept_request(&mut request);
+            let _scan_lease = owner_quiescence.read().await;
             let result = adapter.scan(request.reason, &sink).await;
             let _ = request.reply.send(result);
         }
     });
 
-    (CatalogScannerOwner { task }, CatalogScanHandle { sender })
+    (
+        CatalogScannerOwner { task },
+        CatalogScanHandle { sender, quiescence },
+    )
 }
 
 pub fn spawn_managed_catalog_scanner_owner(
@@ -142,6 +162,8 @@ pub fn spawn_managed_catalog_scanner_owner(
     initial_generation: Option<ScanGeneration>,
 ) -> (CatalogScannerOwner, CatalogScanHandle) {
     let (sender, mut receiver) = mpsc::channel::<ScanRequest>(8);
+    let quiescence = std::sync::Arc::new(RwLock::new(()));
+    let owner_quiescence = quiescence.clone();
     let task = tokio::spawn(async move {
         let mut initial_generation = initial_generation;
         let mut batch = receiver.recv().await.into_iter().collect::<Vec<_>>();
@@ -155,6 +177,7 @@ pub fn spawn_managed_catalog_scanner_owner(
                 .collect::<Vec<_>>();
             let mut next_batch = Vec::new();
             let generation = initial_generation.take();
+            let scan_lease = owner_quiescence.read().await;
             let mut scan = Box::pin(run_managed_generation(
                 adapter.as_mut(),
                 store.clone(),
@@ -180,6 +203,7 @@ pub fn spawn_managed_catalog_scanner_owner(
                     }
                 }
             };
+            drop(scan_lease);
 
             for reply in current_waiters {
                 let _ = reply.send(result);
@@ -196,7 +220,10 @@ pub fn spawn_managed_catalog_scanner_owner(
         }
     });
 
-    (CatalogScannerOwner { task }, CatalogScanHandle { sender })
+    (
+        CatalogScannerOwner { task },
+        CatalogScanHandle { sender, quiescence },
+    )
 }
 
 fn accept_requests(requests: &mut [ScanRequest]) {

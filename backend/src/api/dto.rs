@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::session::{IgnoredSessionRecord, ScanProgress, ScanState, SessionRecord};
 use crate::store::queries::CatalogDbSnapshot;
+use crate::store::{ClearAllAck, ClearAllConflict};
 
 use super::security::ProcessSecurityState;
 
@@ -205,3 +206,43 @@ impl From<IgnoredSessionRecord> for IgnoredSessionDto {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmptyMutationRequest {}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClearSessionsRequest {
+    pub confirmation: String,
+    pub expected_revision: u64,
+    pub expected_count: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearSessionsResponse {
+    revision: u64,
+    cleared_count: u64,
+}
+
+impl From<ClearAllAck> for ClearSessionsResponse {
+    fn from(ack: ClearAllAck) -> Self {
+        Self {
+            revision: ack.revision,
+            cleared_count: ack.cleared_count,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearSessionsConflictResponse {
+    current_revision: u64,
+    current_count: u64,
+}
+
+impl From<ClearAllConflict> for ClearSessionsConflictResponse {
+    fn from(conflict: ClearAllConflict) -> Self {
+        Self {
+            current_revision: conflict.current_revision,
+            current_count: conflict.current_count,
+        }
+    }
+}

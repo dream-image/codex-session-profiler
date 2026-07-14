@@ -7,13 +7,13 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 
 use crate::source::CatalogScanHandle;
 use crate::store::StoreHandle;
 use crate::store::queries::CatalogQuery;
 
-use self::handlers::{delete_session, get_catalog};
+use self::handlers::{clear_sessions, delete_session, get_catalog, restore_ignored};
 use self::security::{
     ApiSecurityState, MAX_MUTATION_BODY_BYTES, ProcessSecurityState, enforce_request_security,
 };
@@ -57,6 +57,11 @@ pub(crate) fn api_routes(state: ApiState) -> Router {
     Router::new()
         .route("/api/v1/catalog", get(get_catalog))
         .route("/api/v1/sessions/{record_id}", delete(delete_session))
+        .route("/api/v1/sessions/clear", post(clear_sessions))
+        .route(
+            "/api/v1/ignored/{ignored_id}/restore",
+            post(restore_ignored),
+        )
         .layer(DefaultBodyLimit::max(MAX_MUTATION_BODY_BYTES))
         .with_state(state)
 }
