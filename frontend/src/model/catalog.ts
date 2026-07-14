@@ -123,6 +123,7 @@ export type AnalysisEvidence = 'exact' | 'derived' | 'estimated' | 'unknown'
 
 export type AnalysisSnapshot = {
   readonly schemaVersion: number
+  readonly revision: number
   readonly activityStartAt: number | null
   readonly activityEndAt: number | null
   readonly activityDurationMs: number

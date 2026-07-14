@@ -192,6 +192,11 @@ impl CatalogQuery {
     }
 
     pub async fn analysis_for_record(&self, record_id: RecordId) -> StoreReply<AnalysisSnapshot> {
+        let revision: i64 =
+            sqlx::query_scalar("SELECT revision FROM app_state WHERE singleton_id = 1")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(store_database_error)?;
         let rollout_rows = sqlx::query(
             "SELECT event_kind, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, occurred_at_ms FROM normalized_events WHERE record_id = ? ORDER BY occurred_at_ms ASC, source_revision ASC",
         )
@@ -241,7 +246,9 @@ impl CatalogQuery {
                 })
             })
             .collect::<StoreReply<Vec<_>>>()?;
-        Ok(build_analysis(&rollout_facts, &otlp_facts))
+        let mut analysis = build_analysis(&rollout_facts, &otlp_facts);
+        analysis.revision = from_storage_u64(revision)?;
+        Ok(analysis)
     }
 }
 

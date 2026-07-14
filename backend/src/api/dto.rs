@@ -358,6 +358,7 @@ pub struct OtlpEvidenceDto {
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisSnapshotDto {
     schema_version: u16,
+    revision: u64,
     activity_start_at: Option<i64>,
     activity_end_at: Option<i64>,
     activity_duration_ms: u64,
@@ -370,6 +371,7 @@ impl From<AnalysisSnapshot> for AnalysisSnapshotDto {
     fn from(snapshot: AnalysisSnapshot) -> Self {
         Self {
             schema_version: snapshot.schema_version,
+            revision: snapshot.revision,
             activity_start_at: snapshot.activity_start_at_ms,
             activity_end_at: snapshot.activity_end_at_ms,
             activity_duration_ms: snapshot.activity_duration_ms,

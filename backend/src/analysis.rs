@@ -89,6 +89,7 @@ pub struct StageSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnalysisSnapshot {
     pub schema_version: u16,
+    pub revision: u64,
     pub activity_start_at_ms: Option<i64>,
     pub activity_end_at_ms: Option<i64>,
     pub activity_duration_ms: u64,
@@ -162,6 +163,7 @@ pub fn build_analysis(
         .map(|summary| summary.stage);
     AnalysisSnapshot {
         schema_version: ANALYSIS_SCHEMA_VERSION,
+        revision: 0,
         activity_start_at_ms: segments.iter().map(|segment| segment.start_at_ms).min(),
         activity_end_at_ms: segments.iter().map(|segment| segment.end_at_ms).max(),
         activity_duration_ms,
