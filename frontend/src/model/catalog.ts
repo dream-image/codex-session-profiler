@@ -3,6 +3,70 @@ type ScanProgress = {
   readonly discovered: number
 }
 
+export type HealthStatus =
+  | 'collecting'
+  | 'active'
+  | 'idle'
+  | 'completed'
+  | 'partial'
+  | 'offline'
+
+export type WarningKind =
+  | 'unknown_event'
+  | 'parse_failure'
+  | 'cursor_rebuild'
+  | 'clock_anomaly'
+  | 'source_unreadable'
+  | 'source_missing'
+
+export type WarningLabel =
+  | '未知事件'
+  | '格式解析失败'
+  | '游标重建'
+  | '时钟异常'
+  | '来源不可读'
+  | '来源消失'
+
+export type LagUnknownReason =
+  | 'clock_anomaly'
+  | 'source_unreadable'
+  | 'source_missing'
+
+export type Lag =
+  | { readonly kind: 'reliable'; readonly lagMs: number }
+  | {
+      readonly kind: 'unknown'
+      readonly reason: LagUnknownReason | null
+      readonly label: WarningLabel | null
+      readonly display: string
+    }
+
+export type HealthWarning = {
+  readonly kind: WarningKind
+  readonly label: WarningLabel
+  readonly count: number
+}
+
+export type HealthReason = {
+  readonly kind: WarningKind
+  readonly label: WarningLabel
+}
+
+export type SourceHealth = {
+  readonly status: HealthStatus
+  readonly enabled: boolean
+  readonly readable: boolean
+  readonly lag: Lag
+  readonly warningCount: number
+  readonly warnings: readonly HealthWarning[]
+  readonly partialReason: HealthReason | null
+  readonly lastEventAt: number | null
+  readonly lastObservedAt: number | null
+  readonly lastCommittedAt: number | null
+  readonly observationState: 'startup' | 'reconcile' | 'watcher' | 'unreadable' | 'missing'
+  readonly observationSequence: number
+}
+
 export type ScanState =
   | { readonly state: 'resolving'; readonly generation: number; readonly progress: ScanProgress }
   | { readonly state: 'enumerating'; readonly generation: number; readonly progress: ScanProgress }
@@ -21,6 +85,7 @@ export type SessionRecord = {
   readonly createdAt: number
   readonly updatedAt: number
   readonly archived: boolean
+  readonly health: SourceHealth
 }
 
 export type IgnoredSessionRecord = {
@@ -34,6 +99,7 @@ export type CatalogSnapshot = {
   readonly serverInstanceId: string
   readonly resolvedCodexHome: string
   readonly scan: ScanState
+  readonly rollout: SourceHealth
   readonly sessions: readonly SessionRecord[]
   readonly ignored: readonly IgnoredSessionRecord[]
   readonly mutationToken: string

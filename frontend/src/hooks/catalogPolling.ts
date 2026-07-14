@@ -36,6 +36,13 @@ export function isTerminalScanState(scan: ScanState): boolean {
   }
 }
 
+function shouldContinuePolling(snapshot: CatalogSnapshot): boolean {
+  return (
+    !isTerminalScanState(snapshot.scan) ||
+    snapshot.rollout.status !== 'completed'
+  )
+}
+
 export class CatalogPollController {
   private readonly listeners = new Set<CatalogPollListener>()
   private readonly fetchCatalog: CatalogFetch
@@ -143,7 +150,7 @@ export class CatalogPollController {
         this.running &&
         (snapshot === null ||
           this.state.error !== null ||
-          !isTerminalScanState(snapshot.scan))
+          shouldContinuePolling(snapshot))
       ) {
         this.timer = this.scheduler.schedule(() => {
           this.timer = null

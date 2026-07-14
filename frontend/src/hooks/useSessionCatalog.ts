@@ -25,6 +25,7 @@ export function useSessionCatalog(client: CatalogClient) {
   const [clearConfirmation, setClearConfirmation] = useState('')
   const [restorePendingId, setRestorePendingId] = useState<string | null>(null)
   const [restoreError, setRestoreError] = useState<string | null>(null)
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const deleteInFlight = useRef(false)
   const clearInFlight = useRef(false)
   const restoreInFlight = useRef(false)
@@ -41,6 +42,17 @@ export function useSessionCatalog(client: CatalogClient) {
   const snapshot = conflictSnapshot ?? state.snapshot
   const clearAvailable =
     snapshot !== null && isTerminalScanState(snapshot.scan)
+  const selectedSession =
+    snapshot?.sessions.find(({ recordId }) => recordId === selectedRecordId) ??
+    null
+
+  const selectRecord = (recordId: string) => {
+    if (snapshot?.sessions.some(({ recordId: current }) => current === recordId)) {
+      setSelectedRecordId(recordId)
+    }
+  }
+
+  const clearSelection = () => setSelectedRecordId(null)
 
   const refreshCommitted = async () => {
     await controller.refresh()
@@ -55,6 +67,7 @@ export function useSessionCatalog(client: CatalogClient) {
     try {
       await client.deleteSession(recordId)
       await refreshCommitted()
+      if (selectedRecordId === recordId) clearSelection()
       return true
     } catch {
       setDeleteError('删除失败，请重试。')
@@ -83,6 +96,7 @@ export function useSessionCatalog(client: CatalogClient) {
         expectedCount: snapshot.sessions.length,
       })
       await refreshCommitted()
+      clearSelection()
       setClearConfirmation('')
       return true
     } catch (error) {
@@ -121,6 +135,10 @@ export function useSessionCatalog(client: CatalogClient) {
   return {
     ...state,
     snapshot,
+    selectedRecordId,
+    selectedSession,
+    selectRecord,
+    clearSelection,
     deletePending,
     deleteError,
     clearPending,
