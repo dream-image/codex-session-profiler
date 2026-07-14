@@ -64,13 +64,17 @@ CREATE TABLE normalized_events (
     idempotency_key TEXT PRIMARY KEY NOT NULL,
     source_session_id TEXT NOT NULL,
     source_revision TEXT NOT NULL CHECK (
-        length(source_revision) BETWEEN 3 AND 64
-        AND (source_revision GLOB 'o1:*' OR source_revision GLOB 'l1:*')
+        length(source_revision) BETWEEN 4 AND 64
+        AND substr(source_revision, 1, 3) IN ('o1:', 'l1:')
+        AND substr(source_revision, 4) GLOB '[1-9]*'
+        AND substr(source_revision, 4) NOT GLOB '*[^0-9]*'
     ),
     occurred_at_ms INTEGER NOT NULL,
     UNIQUE (source_kind, source_session_id, event_kind, source_revision)
 );
 ```
+
+`source_revision` is exactly `o1:<positive-decimal-ordinal>` or `l1:<positive-decimal-ordinal>`. The suffix is non-empty, decimal-only, starts with a non-zero digit, and keeps the complete value within 64 characters. Prefix-only, non-decimal, zero, negative, and overlong values must fail the SQLite check and focused tests.
 
 ### `backend/src/source/mod.rs` (adapter/orchestrator, event-driven)
 
@@ -383,7 +387,7 @@ assert_eq!(progress.discovered, 3);
 assert_eq!(events.len(), 3);
 ```
 
-Follow existing async test style and assert source files remain unchanged. Use focused test names matching the research commands: `rollout_tail_complete_line`, `source_health_snapshot`, `rollout_warning_privacy`, and `rollout_restart_dedup`.
+Follow existing async test style and assert source files remain unchanged. Use focused test names matching the research commands: `rollout_tail_complete_line`, `source_health_snapshot`, `rollout_warning_privacy`, and `rollout_restart_dedup`; watcher lifecycle coverage uses `rollout_watcher_callback_wake_only` and `rollout_watcher_reconcile_lifecycle`.
 
 ### `backend/tests/support/mod.rs` (test fixture utility, file-I/O)
 
@@ -575,13 +579,13 @@ Apply allowlist parsing before `SafeEventSink`, retain the 1 MiB line bound, ski
 
 **Sources:** `backend/src/source/mod.rs:140-151, 164-227, 266-285`; `backend/src/app.rs:119-153`.
 
-One managed owner serializes scan/reconcile work through bounded Tokio channels. Notify callbacks only wake/coalesce that owner; periodic reconcile remains authoritative for missing notifications, rename and truncate.
+One managed owner serializes scan/reconcile work through bounded Tokio channels. Notify callbacks only wake/coalesce that owner; periodic reconcile remains authoritative for missing notifications, rename and truncate. `backend/tests/rollout_watcher.rs` must exercise callback wake-only behavior plus dropped/duplicate notifications, rename, remove, truncate, and watcher restart recovery through the same reconcile seam.
 
 ### Atomic fact, cursor, health and revision commit
 
 **Sources:** `backend/src/store/writer.rs:181-273, 310-345`; `backend/migrations/0001_phase1.sql:1-15, 37-72`.
 
-The single writer transaction must contain normalized facts, cursor advancement, warning deltas, health projection and revision update. `INSERT OR IGNORE`/unique constraints make restart and active/archive replay harmless; commit is the visibility boundary for polling.
+The single writer transaction must contain normalized facts, cursor advancement, warning deltas, health projection and revision update. `INSERT OR IGNORE`/unique constraints make restart and active/archive replay harmless; commit is the visibility boundary for polling. Focused fault points after fact insertion and after health persistence must prove that failed transactions expose none of the new fact, cursor, health, projection, or revision state; retry commits the complete snapshot once.
 
 ### Committed snapshot API
 
