@@ -68,13 +68,35 @@
 
 ## Traceability
 
-Roadmap 创建后填充。
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| SRC-01 | Phase 1 | Pending |
+| SRC-02 | Phase 2 | Pending |
+| SRC-03 | Phase 3 | Pending |
+| SRC-04 | Phase 2 | Pending |
+| SRC-05 | Phase 3 | Pending |
+| ANLY-01 | Phase 4 | Pending |
+| ANLY-02 | Phase 4 | Pending |
+| ANLY-03 | Phase 4 | Pending |
+| ANLY-04 | Phase 4 | Pending |
+| ANLY-05 | Phase 4 | Pending |
+| ANLY-06 | Phase 2 | Pending |
+| LIVE-01 | Phase 2 | Pending |
+| LIVE-02 | Phase 5 | Pending |
+| LIVE-03 | Phase 5 | Pending |
+| LIVE-04 | Phase 5 | Pending |
+| LIVE-05 | Phase 4 | Pending |
+| HIST-01 | Phase 5 | Pending |
+| HIST-02 | Phase 2 | Pending |
+| HIST-03 | Phase 1 | Pending |
+| PRIV-01 | Phase 1 | Pending |
+| PRIV-02 | Phase 1 | Pending |
 
 **Coverage:**
 - v1 requirements: 21 total
-- Mapped to phases: 0
-- Unmapped: 21
+- Mapped to phases: 21
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-07-14*
-*Last updated: 2026-07-14 after initial definition*
+*Last updated: 2026-07-14 after roadmap creation*

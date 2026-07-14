@@ -1,0 +1,111 @@
+# Roadmap: Codex Session Profiler
+
+## Overview
+
+本路线图以 5 个垂直 MVP 阶段逐步交付：先完成可运行、可删除、严格脱敏的 session 目录，再增量加入实时 rollout、OTLP 精确证据、可信五阶段分析和完整交互时间线。首阶段即固定长期架构边界；后续只新增来源适配器、投影规则和界面能力，不绕过既有隐私与一致性管线。
+
+## Architectural Throughline
+
+- 首阶段工程只能通过 `cargo new --bin backend` 与 `npm create vite@latest frontend -- --template react-ts` 初始化，禁止手建脚手架。
+- 所有来源遵循 `SourceAdapter → PrivacyProjector → NormalizedEvent → SingleWriterStore → Projection → Versioned API → React` 单向边界。
+- metadata allowlist 必须位于任何队列、日志和持久化之前；原始 payload 在投影后立即丢弃。
+- `NormalizedEvent` 是版本化事实，片段与汇总是可重放投影；SQLite 单写者在同一事务提交事件、游标、投影和 revision。
+- REST 提供已提交快照，SSE 只通知 revision；React 不解析 Codex 原始事件，也不复制分类和核算规则。
+- 后续阶段通过新增 adapter、correlator 或 projection 扩展，不能改写 Phase 1 已建立的隐私、身份、时间和 API 契约。
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+- [ ] **Phase 1: 安全 Session 目录** - 交付首个可运行切片，并固定长期隐私、事件、存储、投影和 API 边界
+- [ ] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力
+- [ ] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据
+- [ ] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总
+- [ ] **Phase 5: 交互时间线与历史回看** - 完成实时与历史 session 的完整分析主路径
+
+## Phase Details
+
+### Phase 1: 安全 Session 目录
+**Goal**: 用户可以运行一个只在本机开放的 Web 应用，安全发现 Codex Desktop session、查看脱敏目录并管理本地记录；同时建立后续阶段无需推翻的核心边界
+**Mode:** mvp
+**Depends on**: Nothing (first phase)
+**Requirements**: [SRC-01, HIST-03, PRIV-01, PRIV-02]
+**Initialization**: 必须执行 `cargo new --bin backend` 与 `npm create vite@latest frontend -- --template react-ts` 创建工程，禁止手工创建对应脚手架文件
+**Architecture boundary**: 在首个可运行切片中落定 metadata allowlist、版本化 `NormalizedEvent`、`SourceAdapter` 端口、SQLite single-writer store、可重放 projection、versioned REST API 与 React consumer 边界
+**Success Criteria** (what must be TRUE):
+  1. 用户可以启动由 Cargo 和 Vite 官方脚手架生成的应用，并且面板与后端只能从本机回环地址访问。
+  2. 用户打开面板后可以自动看到本机 Codex Desktop 的活动与历史 session 脱敏目录。
+  3. session 目录产生期间，提示词、reasoning、代码、diff、命令参数和工具输出正文不会出现在队列、日志、SQLite 或浏览器响应中。
+  4. 用户可以删除一个 session 的分析记录或清空全部记录，并立即看到目录更新。
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 2: 实时 Rollout 与来源健康
+**Goal**: 用户可以可靠选择并近实时观察多个 Codex Desktop session，同时明确知道来源是否健康、数据是否完整
+**Mode:** mvp
+**Depends on**: Phase 1
+**Requirements**: [SRC-02, SRC-04, ANLY-06, LIVE-01, HIST-02]
+**Architecture boundary**: Rollout watcher/tailer 作为新增 adapter 接入既有隐私与标准化管线；完整行、事务 cursor、周期 reconciliation 和 commit 后 revision 通知共同保证恢复一致性
+**Success Criteria** (what must be TRUE):
+  1. 用户可以在多个 session 中选择目标，并看到 collecting、active、idle、completed、partial 或 offline 状态。
+  2. 当前 session 产生完整 rollout 新事件后，面板无需刷新或重新导入即可近实时反映活动变化。
+  3. 用户可以看到 rollout 来源的启用状态、采集延迟、断流和兼容性，并在缺失、重建、未知 schema、时钟异常或离线时看到明确警告。
+  4. 应用重启后会从已提交游标继续采集，实时与历史事件各自只出现一次，已有 session 仍可选择。
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 3: OTLP 精确增强
+**Goal**: 用户可以选择用本地 OTLP 精确增强 API 与工具耗时，同时确信不明确的遥测不会污染其他 session
+**Mode:** mvp
+**Depends on**: Phase 2
+**Requirements**: [SRC-03, SRC-05]
+**Architecture boundary**: OTLP 只作为第二个 `SourceAdapter` 输出同一 `NormalizedEvent`；exact-first correlator 只在身份明确时融合，迟到证据通过幂等 upsert 触发受影响投影重放
+**Success Criteria** (what must be TRUE):
+  1. 用户显式启用 loopback OTLP 接收后，可以看到 API 请求和工具调用的精确 duration；未启用时 rollout 基线仍可使用。
+  2. 用户可以辨认 OTLP 是否生效及其批次延迟，配置冲突或不兼容时会安全降级而不是覆盖现有数据。
+  3. rollout 与 OTLP 只有在 session、turn 或 call 身份明确匹配时才合并；无法确定的事件保持 unmatched，不会改变任何其他 session 的结果。
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 4: 可信五阶段分析
+**Goal**: 用户可以准确解释活动 turn 的墙钟时间花在何处，并区分事实、推导与未知区间
+**Mode:** mvp
+**Depends on**: Phase 3
+**Requirements**: [ANLY-01, ANLY-02, ANLY-03, ANLY-04, ANLY-05, LIVE-05]
+**Architecture boundary**: 分类、证据等级、inclusive interval、exclusive segment 与 summary 全部由版本化 projection engine 生成；UI 只读取投影，规则更新或迟到事件通过 affected-turn replay 重算
+**Success Criteria** (what must be TRUE):
+  1. 用户可以看到思考、API 请求、工具调用、等待和输出五类阶段，并分辨每段是实测、推导、估算还是未知。
+  2. 重叠证据会投影成互斥墙钟片段，阶段合计不会因并发或嵌套事件重复计时。
+  3. session 汇总只累计各个活动 turn，不会把两次用户提问之间的空闲算入执行耗时。
+  4. 用户可以查看 session 与 turn 的阶段耗时和占比，并定位最慢阶段、API 请求、工具调用及未知区间。
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 5: 交互时间线与历史回看
+**Goal**: 用户可以在同一套可信语义下完整观察实时 turn，并重新打开任意历史 session 进行细节分析
+**Mode:** mvp
+**Depends on**: Phase 4
+**Requirements**: [LIVE-02, LIVE-03, LIVE-04, HIST-01]
+**Architecture boundary**: React 通过范围查询获取已提交 timeline snapshot，并用 revision SSE 失效刷新；缩放、跟随和选择仅属于视口状态，不在前端重算业务投影
+**Success Criteria** (what must be TRUE):
+  1. 用户可以通过实时更新时间线观察当前 turn 的阶段片段，而无需整页刷新。
+  2. 用户可以缩放时间线、暂停或恢复自动跟随，并选择一个时间范围查看。
+  3. 用户选择片段后可以查看类型、起止时间、耗时、状态、证据等级和数据来源。
+  4. 用户可以从历史列表重新打开 session，并看到与其完成时一致的完整时间线和阶段汇总。
+**Plans**: TBD
+**UI hint**: yes
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. 安全 Session 目录 | 0/TBD | Not started | - |
+| 2. 实时 Rollout 与来源健康 | 0/TBD | Not started | - |
+| 3. OTLP 精确增强 | 0/TBD | Not started | - |
+| 4. 可信五阶段分析 | 0/TBD | Not started | - |
+| 5. 交互时间线与历史回看 | 0/TBD | Not started | - |
