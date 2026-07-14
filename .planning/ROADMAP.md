@@ -104,7 +104,7 @@ Plans:
   3. 用户可以看到 rollout 来源的启用状态、采集延迟、断流和兼容性，并在缺失、重建、未知 schema、时钟异常或离线时看到明确警告。
   4. 应用重启后会从已提交游标继续采集，实时与历史事件各自只出现一次，已有 session 仍可选择。
 
-**Plans:** 6/10 plans executed
+**Plans:** 7/10 plans executed
 
 Plans:
 **Wave 1**
@@ -130,7 +130,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 02-07-PLAN.md — 来源健康、延迟、告警与 partial/offline API
+- [x] 02-07-PLAN.md — 来源健康、延迟、告警与 partial/offline API
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
