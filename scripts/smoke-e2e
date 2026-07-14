@@ -47,6 +47,7 @@ fetch(`${baseUrl}/api/v1/catalog`)
 }
 
 validate_projected_catalog() {
+    local expected_codex_home="$1"
     node -e '
 const fs = require("node:fs")
 const [catalogPath, contractPath, sourceId, promptCanary, explicitTitle, codexHome] = process.argv.slice(1)
@@ -65,7 +66,7 @@ if (session.recordId === sourceId || session.shortId === sourceId) process.exit(
 if (catalog.resolvedCodexHome !== codexHome || !catalog.serverInstanceId || !catalog.mutationToken) process.exit(66)
 if (!Number.isSafeInteger(catalog.revision) || catalog.revision <= 0) process.exit(67)
 fs.writeFileSync(contractPath, JSON.stringify({ recordId: session.recordId, mutationToken: catalog.mutationToken, revision: catalog.revision }), { mode: 0o600 })
-' "$catalog_json" "$contract_json" "$SOURCE_SESSION_ID" "$PROMPT_CANARY" "$EXPLICIT_TITLE" "$codex_home"
+' "$catalog_json" "$contract_json" "$SOURCE_SESSION_ID" "$PROMPT_CANARY" "$EXPLICIT_TITLE" "$expected_codex_home"
 }
 
 assert_static_ui() {
@@ -175,6 +176,7 @@ walking_skeleton() {
     delete_response="$temp_root/delete-response"
     database_path_file="$temp_root/database-path"
     mkdir -p "$codex_home/sessions/2026/07/14" "$data_dir"
+    resolved_codex_home="$(CDPATH= cd -- "$codex_home" && pwd -P)"
 
     printf '%s\n' "{\"id\":\"$SOURCE_SESSION_ID\",\"thread_name\":\"$EXPLICIT_TITLE\",\"updated_at\":\"2026-07-14T12:00:01.000Z\"}" > "$codex_home/session_index.jsonl"
     printf '%s\n' \
@@ -207,7 +209,7 @@ walking_skeleton() {
             return 1
         fi
         if fetch_catalog; then
-            if validate_projected_catalog; then
+            if validate_projected_catalog "$resolved_codex_home"; then
                 break
             else
                 validation_status=$?

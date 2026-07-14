@@ -164,6 +164,8 @@ fn parse_catalog(response: HttpResponse, fixture: &SyntheticCodexHome) -> Value 
 }
 
 fn assert_catalog_contract(catalog: &Value, fixture: &SyntheticCodexHome) {
+    let resolved_codex_home = fs::canonicalize(fixture.codex_home())
+        .expect("synthetic CODEX_HOME canonicalization failed");
     let object = catalog
         .as_object()
         .expect("catalog response must be a JSON object");
@@ -200,7 +202,7 @@ fn assert_catalog_contract(catalog: &Value, fixture: &SyntheticCodexHome) {
         "catalog mutationToken must be non-empty"
     );
     assert!(
-        catalog["resolvedCodexHome"].as_str() == fixture.codex_home().to_str(),
+        catalog["resolvedCodexHome"].as_str() == resolved_codex_home.to_str(),
         "catalog resolvedCodexHome must match the isolated fixture"
     );
     assert!(
