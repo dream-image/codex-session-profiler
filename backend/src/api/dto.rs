@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::session::{IgnoredSessionRecord, ScanProgress, ScanState, SessionRecord};
 use crate::domain::source_health::{Lag, LagUnknownReason, SourceHealth, WarningKind};
-use crate::store::queries::CatalogDbSnapshot;
+use crate::otlp::OtlpStatusSnapshot;
+use crate::store::queries::{CatalogDbSnapshot, OtlpEvidenceRecord};
 use crate::store::{ClearAllAck, ClearAllConflict};
 
 use super::security::ProcessSecurityState;
@@ -300,6 +301,70 @@ pub struct IgnoredSessionDto {
     ignored_id: String,
     short_id: String,
     ignored_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtlpStatusDto {
+    enabled: bool,
+    status: &'static str,
+    received_batches: u64,
+    received_records: u64,
+    matched_records: u64,
+    unmatched_records: u64,
+    ambiguous_records: u64,
+    rejected_batches: u64,
+    last_received_at: Option<i64>,
+    last_lag_ms: Option<u64>,
+}
+
+impl From<OtlpStatusSnapshot> for OtlpStatusDto {
+    fn from(status: OtlpStatusSnapshot) -> Self {
+        Self {
+            enabled: status.enabled,
+            status: status.status.as_str(),
+            received_batches: status.received_batches,
+            received_records: status.received_records,
+            matched_records: status.matched_records,
+            unmatched_records: status.unmatched_records,
+            ambiguous_records: status.ambiguous_records,
+            rejected_batches: status.rejected_batches,
+            last_received_at: status.last_received_at_ms,
+            last_lag_ms: status.last_lag_ms,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OtlpToggleRequest {
+    pub enabled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtlpEvidenceDto {
+    event_name: String,
+    tool_kind: Option<String>,
+    status: Option<String>,
+    duration_ms: Option<u64>,
+    occurred_at: i64,
+    observed_at: i64,
+    match_state: String,
+}
+
+impl From<OtlpEvidenceRecord> for OtlpEvidenceDto {
+    fn from(record: OtlpEvidenceRecord) -> Self {
+        Self {
+            event_name: record.event_name,
+            tool_kind: record.tool_kind,
+            status: record.status,
+            duration_ms: record.duration_ms,
+            occurred_at: record.occurred_at_ms,
+            observed_at: record.observed_at_ms,
+            match_state: record.match_state,
+        }
+    }
 }
 
 impl From<IgnoredSessionRecord> for IgnoredSessionDto {

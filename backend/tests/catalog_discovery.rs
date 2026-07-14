@@ -260,6 +260,7 @@ async fn startup_api_returns_progress_and_partial_sessions_before_scan_finishes(
         static_root: static_root.path().to_path_buf(),
         port: 0,
         open_browser: false,
+        otlp_enabled: false,
     };
     let runtime = start_app_with_adapter(config, adapter).await.unwrap();
     entered_receiver.await.unwrap();

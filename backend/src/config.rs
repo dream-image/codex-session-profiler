@@ -13,6 +13,7 @@ pub struct AppConfig {
     pub static_root: PathBuf,
     pub port: u16,
     pub open_browser: bool,
+    pub otlp_enabled: bool,
 }
 
 impl AppConfig {
@@ -30,6 +31,10 @@ impl AppConfig {
             static_root: resolve_static_root()?,
             port,
             open_browser: env::var_os("CODEX_PROFILER_NO_BROWSER").is_none(),
+            otlp_enabled: env::var("CODEX_PROFILER_OTLP_ENABLED")
+                .ok()
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false),
         })
     }
 }

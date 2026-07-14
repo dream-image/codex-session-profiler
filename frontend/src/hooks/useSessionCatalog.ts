@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ManagementConflict, type CatalogClient } from '../api/client'
+import type { OtlpStatus } from '../model/catalog'
 import {
   CatalogPollController,
   isTerminalScanState,
@@ -26,6 +27,9 @@ export function useSessionCatalog(client: CatalogClient) {
   const [restorePendingId, setRestorePendingId] = useState<string | null>(null)
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
+  const [otlpStatus, setOtlpStatus] = useState<OtlpStatus | null>(null)
+  const [otlpPending, setOtlpPending] = useState(false)
+  const [otlpError, setOtlpError] = useState<string | null>(null)
   const deleteInFlight = useRef(false)
   const clearInFlight = useRef(false)
   const restoreInFlight = useRef(false)
@@ -38,6 +42,25 @@ export function useSessionCatalog(client: CatalogClient) {
       controller.stop()
     }
   }, [controller])
+
+  useEffect(() => {
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const poll = async () => {
+      try {
+        const next = await client.getOtlp()
+        if (!disposed) setOtlpStatus(next)
+      } catch {
+        if (!disposed) setOtlpError('OTLP 状态读取失败。')
+      }
+      if (!disposed) timer = setTimeout(() => void poll(), 1000)
+    }
+    void poll()
+    return () => {
+      disposed = true
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [client])
 
   const snapshot = conflictSnapshot ?? state.snapshot
   const clearAvailable =
@@ -132,6 +155,21 @@ export function useSessionCatalog(client: CatalogClient) {
     }
   }
 
+  const setOtlpEnabled = async (enabled: boolean) => {
+    if (otlpPending) return false
+    setOtlpPending(true)
+    setOtlpError(null)
+    try {
+      setOtlpStatus(await client.setOtlp(enabled))
+      return true
+    } catch {
+      setOtlpError('OTLP 设置失败，请重试。')
+      return false
+    } finally {
+      setOtlpPending(false)
+    }
+  }
+
   return {
     ...state,
     snapshot,
@@ -147,10 +185,14 @@ export function useSessionCatalog(client: CatalogClient) {
     clearAvailable,
     restorePendingId,
     restoreError,
+    otlpStatus,
+    otlpPending,
+    otlpError,
     setClearConfirmation,
     deleteRecord,
     clearAll,
     restoreRecord,
+    setOtlpEnabled,
     dismissDeleteError: () => setDeleteError(null),
     dismissClear: () => {
       setClearConfirmation('')

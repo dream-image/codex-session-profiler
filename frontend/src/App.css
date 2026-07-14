@@ -265,6 +265,58 @@
   background: var(--surface);
 }
 
+.otlp-health {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.otlp-health-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.otlp-health-body p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+}
+
+.otlp-health-body button {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink-strong);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.otlp-health-body button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.otlp-health-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 14px 0 0;
+}
+
+.otlp-health-metrics dd {
+  margin: 5px 0 0;
+  color: var(--ink-strong);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
 .rollout-health-heading,
 .rollout-warnings,
 .session-health,

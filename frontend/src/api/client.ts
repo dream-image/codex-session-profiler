@@ -1,4 +1,4 @@
-import type { CatalogSnapshot } from '../model/catalog'
+import type { CatalogSnapshot, OtlpStatus } from '../model/catalog'
 
 export type ClearSessionsInput = {
   readonly confirmation: string
@@ -50,6 +50,22 @@ export class CatalogClient {
       this.mutationToken = snapshot.mutationToken
     }
     return snapshot
+  }
+
+  async getOtlp(signal?: AbortSignal): Promise<OtlpStatus> {
+    const response = await this.request('/api/v1/otlp', { signal })
+    if (!response.ok) throw new Error('otlp_status_failed')
+    return (await response.json()) as OtlpStatus
+  }
+
+  async setOtlp(enabled: boolean): Promise<OtlpStatus> {
+    const response = await this.request('/api/v1/otlp', {
+      method: 'POST',
+      headers: this.mutationHeaders(),
+      body: JSON.stringify({ enabled }),
+    })
+    if (!response.ok) throw new Error('otlp_toggle_failed')
+    return (await response.json()) as OtlpStatus
   }
 
   async deleteSession(recordId: string): Promise<void> {

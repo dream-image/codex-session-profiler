@@ -104,3 +104,16 @@ export type CatalogSnapshot = {
   readonly ignored: readonly IgnoredSessionRecord[]
   readonly mutationToken: string
 }
+
+export type OtlpStatus = {
+  readonly enabled: boolean
+  readonly status: 'disabled' | 'ready' | 'active' | 'idle'
+  readonly receivedBatches: number
+  readonly receivedRecords: number
+  readonly matchedRecords: number
+  readonly unmatchedRecords: number
+  readonly ambiguousRecords: number
+  readonly rejectedBatches: number
+  readonly lastReceivedAt: number | null
+  readonly lastLagMs: number | null
+}

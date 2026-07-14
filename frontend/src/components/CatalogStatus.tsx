@@ -1,4 +1,4 @@
-import type { CatalogSnapshot, ScanState, SourceHealth } from '../model/catalog'
+import type { CatalogSnapshot, OtlpStatus, ScanState, SourceHealth } from '../model/catalog'
 
 const phaseLabels: Record<ScanState['state'], string> = {
   resolving: '正在解析目录',
@@ -13,6 +13,10 @@ const phaseLabels: Record<ScanState['state'], string> = {
 
 type CatalogStatusProps = {
   snapshot: CatalogSnapshot
+  otlpStatus: OtlpStatus | null
+  otlpPending: boolean
+  otlpError: string | null
+  onToggleOtlp: (enabled: boolean) => Promise<void>
 }
 
 const healthLabels: Record<SourceHealth['status'], string> = {
@@ -35,7 +39,20 @@ function readableLabel(value: boolean): string {
   return value ? '是' : '否'
 }
 
-export function CatalogStatus({ snapshot }: CatalogStatusProps) {
+const otlpLabels: Record<OtlpStatus['status'], string> = {
+  disabled: '未启用',
+  ready: '已启用，等待数据',
+  active: '正在接收',
+  idle: '已启用，暂时空闲',
+}
+
+export function CatalogStatus({
+  snapshot,
+  otlpStatus,
+  otlpPending,
+  otlpError,
+  onToggleOtlp,
+}: CatalogStatusProps) {
   const { scan } = snapshot
 
   return (
@@ -102,6 +119,36 @@ export function CatalogStatus({ snapshot }: CatalogStatusProps) {
             ) : null}
           </div>
         ) : null}
+      </div>
+      <div className="otlp-health">
+        <div className="rollout-health-heading">
+          <p className="status-label">OTLP 精确增强</p>
+          {otlpStatus !== null ? (
+            <span className="health-badge">
+              <span className="health-dot" aria-hidden="true" />
+              {otlpLabels[otlpStatus.status]}
+            </span>
+          ) : null}
+        </div>
+        <div className="otlp-health-body">
+          <p>仅接收本机 loopback 的白名单耗时元数据。</p>
+          <button
+            type="button"
+            disabled={otlpStatus === null || otlpPending}
+            onClick={() => void onToggleOtlp(!otlpStatus?.enabled)}
+          >
+            {otlpStatus?.enabled ? '关闭 OTLP' : '启用 OTLP'}
+          </button>
+        </div>
+        {otlpStatus !== null && otlpStatus.receivedRecords > 0 ? (
+          <dl className="otlp-health-metrics">
+            <div><dt>批次</dt><dd>{otlpStatus.receivedBatches}</dd></div>
+            <div><dt>记录</dt><dd>{otlpStatus.receivedRecords}</dd></div>
+            <div><dt>已匹配</dt><dd>{otlpStatus.matchedRecords}</dd></div>
+            <div><dt>未匹配</dt><dd>{otlpStatus.unmatchedRecords + otlpStatus.ambiguousRecords}</dd></div>
+          </dl>
+        ) : null}
+        {otlpError !== null ? <p className="catalog-error">{otlpError}</p> : null}
       </div>
     </section>
   )

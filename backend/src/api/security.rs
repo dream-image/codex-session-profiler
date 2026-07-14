@@ -92,7 +92,7 @@ pub async fn enforce_request_security(
         return StatusCode::FORBIDDEN.into_response();
     }
 
-    if is_mutation(request.method()) {
+    if is_mutation(request.method()) && request.uri().path() != "/v1/logs" {
         let origin = security.origin().unwrap_or_default();
         if !header_equals(request.headers().get(ORIGIN), origin)
             || !header_equals(

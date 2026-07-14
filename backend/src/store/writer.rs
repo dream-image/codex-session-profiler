@@ -17,6 +17,7 @@ use crate::domain::normalized_event::{
 };
 use crate::domain::session::{RecordId, ScanGeneration, ScanProgress, ScanReason, ScanState};
 use crate::domain::source_health::{Lag, SourceHealthUpdate, WarningCounts, WarningKind};
+use crate::otlp::{OtlpCommitSummary, OtlpEvidence};
 use crate::projection::session_catalog::{apply_normalized_event, refresh_catalog_identity};
 use crate::source::rollout_contract::RolloutCursor;
 use crate::store::{
@@ -147,6 +148,14 @@ async fn run_writer(
                     &mut fault,
                 )
                 .await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::IngestOtlp {
+                evidence,
+                received_at_ms,
+                reply,
+            } => {
+                let result = ingest_otlp(&mut connection, &evidence, received_at_ms).await;
                 let _ = reply.send(result);
             }
             StoreCommand::UpdateScanProgress {
@@ -319,6 +328,14 @@ async fn ingest(
     } else {
         false
     };
+    let otlp_match_updates = refresh_otlp_matches(
+        &mut transaction,
+        event_v1.source_session_id,
+        record_id,
+        event_v1.turn_id.as_deref(),
+        event_v1.item_id.as_deref(),
+    )
+    .await?;
     if inserted > 0 && fault.is_some_and(|value| value == WriterFault::AfterFactInsert) {
         *fault = None;
         return Err(StoreError::Database);
@@ -336,7 +353,7 @@ async fn ingest(
         }
     }
 
-    if inserted == 0 && !archived_upgrade && health.is_none() {
+    if inserted == 0 && !archived_upgrade && health.is_none() && otlp_match_updates == 0 {
         transaction.commit().await.map_err(store_database_error)?;
         return Ok(CommitAck {
             revision: state.revision,
@@ -359,6 +376,225 @@ async fn ingest(
         .map_err(store_database_error)?;
     transaction.commit().await.map_err(store_database_error)?;
     Ok(CommitAck { revision })
+}
+
+async fn ingest_otlp(
+    connection: &mut SqliteConnection,
+    evidence: &[OtlpEvidence],
+    received_at_ms: i64,
+) -> StoreReply<OtlpCommitSummary> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    let mut summary = OtlpCommitSummary {
+        accepted_records: evidence.len() as u64,
+        revision: state.revision,
+        ..OtlpCommitSummary::default()
+    };
+    let mut changed = false;
+    for item in evidence {
+        summary.max_observed_at_ms = Some(
+            summary
+                .max_observed_at_ms
+                .unwrap_or(item.observed_at_ms)
+                .max(item.observed_at_ms),
+        );
+        if !valid_otlp_evidence(item) {
+            return Err(StoreError::InvalidScanState);
+        }
+        if let Some(source_session_id) = item.source_session_id
+            && is_ignored(&mut transaction, source_session_id).await
+        {
+            continue;
+        }
+        let (match_state, record_id) = correlate_otlp(&mut transaction, item).await?;
+        match match_state {
+            OtlpMatchState::Matched => summary.matched_records += 1,
+            OtlpMatchState::Unmatched => summary.unmatched_records += 1,
+            OtlpMatchState::Ambiguous => summary.ambiguous_records += 1,
+        }
+        let record_id = record_id.map(|value| value.0.to_string());
+        let state_name = match_state.as_str();
+        let changed_rows = sqlx::query(
+            "INSERT INTO otlp_evidence (fingerprint, source_session_id, conversation_id, turn_id, item_id, call_id, event_name, tool_kind, status, duration_ms, occurred_at_ms, observed_at_ms, match_state, record_id, received_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(fingerprint) DO UPDATE SET source_session_id = excluded.source_session_id, conversation_id = excluded.conversation_id, turn_id = excluded.turn_id, item_id = excluded.item_id, call_id = excluded.call_id, event_name = excluded.event_name, tool_kind = excluded.tool_kind, status = excluded.status, duration_ms = excluded.duration_ms, occurred_at_ms = excluded.occurred_at_ms, observed_at_ms = excluded.observed_at_ms, match_state = excluded.match_state, record_id = excluded.record_id, received_at_ms = excluded.received_at_ms, updated_at_ms = excluded.updated_at_ms WHERE otlp_evidence.match_state <> excluded.match_state OR COALESCE(otlp_evidence.record_id, '') <> COALESCE(excluded.record_id, '')",
+        )
+        .bind(&item.fingerprint)
+        .bind(item.source_session_id.map(|value| value.as_string()))
+        .bind(&item.conversation_id)
+        .bind(&item.turn_id)
+        .bind(&item.item_id)
+        .bind(&item.call_id)
+        .bind(&item.event_name)
+        .bind(&item.tool_kind)
+        .bind(&item.status)
+        .bind(item.duration_ms.map(to_storage_u64).transpose()?)
+        .bind(item.occurred_at_ms)
+        .bind(item.observed_at_ms)
+        .bind(state_name)
+        .bind(&record_id)
+        .bind(received_at_ms)
+        .bind(received_at_ms)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?
+        .rows_affected();
+        changed |= changed_rows > 0;
+    }
+    if changed {
+        summary.revision = state
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::NumericOverflow)?;
+        sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+            .bind(to_storage_u64(summary.revision)?)
+            .execute(&mut *transaction)
+            .await
+            .map_err(store_database_error)?;
+    }
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(summary)
+}
+
+#[derive(Clone, Copy)]
+enum OtlpMatchState {
+    Matched,
+    Unmatched,
+    Ambiguous,
+}
+
+impl OtlpMatchState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Matched => "matched",
+            Self::Unmatched => "unmatched",
+            Self::Ambiguous => "ambiguous",
+        }
+    }
+}
+
+async fn correlate_otlp(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &OtlpEvidence,
+) -> StoreReply<(OtlpMatchState, Option<RecordId>)> {
+    let Some(source_session_id) = item.source_session_id else {
+        return Ok((OtlpMatchState::Unmatched, None));
+    };
+    let candidates = if let Some(turn_id) = item.turn_id.as_deref() {
+        sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT record_id FROM normalized_events WHERE source_session_id = ? AND turn_id = ? ORDER BY record_id",
+        )
+        .bind(source_session_id)
+        .bind(turn_id)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(store_database_error)?
+    } else if let Some(item_id) = item.item_id.as_deref() {
+        sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT record_id FROM normalized_events WHERE source_session_id = ? AND item_id = ? ORDER BY record_id",
+        )
+        .bind(source_session_id)
+        .bind(item_id)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(store_database_error)?
+    } else {
+        sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT record_id FROM normalized_events WHERE source_session_id = ? ORDER BY record_id",
+        )
+        .bind(source_session_id)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(store_database_error)?
+    };
+    match candidates.as_slice() {
+        [record_id] => Ok((
+            OtlpMatchState::Matched,
+            Uuid::parse_str(record_id).ok().map(RecordId),
+        )),
+        [] => Ok((OtlpMatchState::Unmatched, None)),
+        _ => Ok((OtlpMatchState::Ambiguous, None)),
+    }
+}
+
+async fn refresh_otlp_matches(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    source_session_id: crate::domain::normalized_event::SourceSessionId,
+    record_id: RecordId,
+    turn_id: Option<&str>,
+    item_id: Option<&str>,
+) -> StoreReply<u64> {
+    let changed = match (turn_id, item_id) {
+        (Some(turn_id), _) => {
+            sqlx::query("UPDATE otlp_evidence SET match_state = 'matched', record_id = ? WHERE source_session_id = ? AND match_state = 'unmatched' AND (turn_id IS NULL OR turn_id = ?)")
+                .bind(record_id.0.to_string())
+                .bind(source_session_id)
+                .bind(turn_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(store_database_error)?
+                .rows_affected()
+        }
+        (None, Some(item_id)) => {
+            sqlx::query("UPDATE otlp_evidence SET match_state = 'matched', record_id = ? WHERE source_session_id = ? AND match_state = 'unmatched' AND (item_id IS NULL OR item_id = ?)")
+                .bind(record_id.0.to_string())
+                .bind(source_session_id)
+                .bind(item_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(store_database_error)?
+                .rows_affected()
+        }
+        (None, None) => {
+            sqlx::query("UPDATE otlp_evidence SET match_state = 'matched', record_id = ? WHERE source_session_id = ? AND match_state = 'unmatched'")
+                .bind(record_id.0.to_string())
+                .bind(source_session_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(store_database_error)?
+                .rows_affected()
+        }
+    };
+    Ok(changed)
+}
+
+async fn is_ignored(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    source_session_id: crate::domain::normalized_event::SourceSessionId,
+) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT EXISTS(SELECT 1 FROM ignored_sessions WHERE source_session_id = ?)",
+    )
+    .bind(source_session_id)
+    .fetch_one(&mut **transaction)
+    .await
+    .unwrap_or(0)
+        != 0
+}
+
+fn valid_otlp_evidence(item: &OtlpEvidence) -> bool {
+    item.fingerprint.len() <= 512
+        && is_otlp_token(&item.fingerprint)
+        && item.conversation_id.as_deref().is_none_or(is_otlp_token)
+        && item.turn_id.as_deref().is_none_or(is_otlp_token)
+        && item.item_id.as_deref().is_none_or(is_otlp_token)
+        && item.call_id.as_deref().is_none_or(is_otlp_token)
+        && item.tool_kind.as_deref().is_none_or(is_otlp_token)
+        && item.status.as_deref().is_none_or(is_otlp_token)
+        && matches!(
+            item.event_name.as_str(),
+            "codex.api_request"
+                | "codex.tool_result"
+                | "codex.tool_call"
+                | "codex.turn"
+                | "codex.stream"
+                | "codex.reasoning"
+        )
+}
+
+fn is_otlp_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
 }
 
 async fn persist_source_health(
@@ -574,7 +810,12 @@ async fn delete_one(
         .await
         .map_err(store_database_error)?;
     sqlx::query("DELETE FROM normalized_events WHERE source_session_id = ?")
-        .bind(source_session_id)
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM otlp_evidence WHERE source_session_id = ?")
+        .bind(&source_session_id)
         .execute(&mut *transaction)
         .await
         .map_err(store_database_error)?;
@@ -636,6 +877,10 @@ async fn clear_all(
         .map_err(store_database_error)?;
     }
     sqlx::query("DELETE FROM normalized_events")
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM otlp_evidence")
         .execute(&mut *transaction)
         .await
         .map_err(store_database_error)?;

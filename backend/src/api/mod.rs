@@ -9,11 +9,15 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 
+use crate::otlp::OtlpState;
 use crate::source::CatalogScanHandle;
 use crate::store::StoreHandle;
 use crate::store::queries::CatalogQuery;
 
-use self::handlers::{clear_sessions, delete_session, get_catalog, restore_ignored};
+use self::handlers::{
+    clear_sessions, delete_session, get_catalog, get_otlp, get_session_evidence, ingest_otlp,
+    restore_ignored, set_otlp,
+};
 use self::security::{
     ApiSecurityState, MAX_MUTATION_BODY_BYTES, ProcessSecurityState, enforce_request_security,
 };
@@ -25,6 +29,7 @@ pub struct ApiState {
     pub(crate) scan_handle: CatalogScanHandle,
     pub(crate) resolved_codex_home: Arc<str>,
     pub(crate) security: ProcessSecurityState,
+    pub(crate) otlp: OtlpState,
 }
 
 impl ApiState {
@@ -41,7 +46,13 @@ impl ApiState {
             scan_handle,
             resolved_codex_home: resolved_codex_home.into(),
             security,
+            otlp: OtlpState::default(),
         }
+    }
+
+    pub fn with_otlp_state(mut self, otlp: OtlpState) -> Self {
+        self.otlp = otlp;
+        self
     }
 
     pub fn scan_handle(&self) -> CatalogScanHandle {
@@ -50,12 +61,18 @@ impl ApiState {
 }
 
 pub fn api_router(state: ApiState, security: ApiSecurityState) -> Router {
-    apply_api_security(api_routes(state), security)
+    let otlp_state = state.clone();
+    apply_api_security(api_routes(state).merge(otlp_routes(otlp_state)), security)
 }
 
 pub(crate) fn api_routes(state: ApiState) -> Router {
     Router::new()
         .route("/api/v1/catalog", get(get_catalog))
+        .route("/api/v1/otlp", get(get_otlp).post(set_otlp))
+        .route(
+            "/api/v1/sessions/{record_id}/evidence",
+            get(get_session_evidence),
+        )
         .route("/api/v1/sessions/{record_id}", delete(delete_session))
         .route("/api/v1/sessions/clear", post(clear_sessions))
         .route(
@@ -63,6 +80,13 @@ pub(crate) fn api_routes(state: ApiState) -> Router {
             post(restore_ignored),
         )
         .layer(DefaultBodyLimit::max(MAX_MUTATION_BODY_BYTES))
+        .with_state(state)
+}
+
+pub(crate) fn otlp_routes(state: ApiState) -> Router {
+    Router::new()
+        .route("/v1/logs", post(ingest_otlp))
+        .layer(DefaultBodyLimit::max(crate::otlp::MAX_BODY_BYTES))
         .with_state(state)
 }
 

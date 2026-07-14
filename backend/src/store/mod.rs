@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::domain::normalized_event::NormalizedEvent;
 use crate::domain::session::{IgnoredId, RecordId, ScanGeneration, ScanReason, ScanState};
 use crate::domain::source_health::SourceHealthUpdate;
+use crate::otlp::{OtlpCommitSummary, OtlpEvidence};
 use crate::source::rollout_contract::RolloutCursor;
 
 pub type StoreReply<T> = Result<T, StoreError>;
@@ -94,6 +95,11 @@ pub enum StoreCommand {
         health: Option<Box<SourceHealthUpdate>>,
         reply: oneshot::Sender<StoreReply<CommitAck>>,
     },
+    IngestOtlp {
+        evidence: Vec<OtlpEvidence>,
+        received_at_ms: i64,
+        reply: oneshot::Sender<StoreReply<OtlpCommitSummary>>,
+    },
     UpdateScanProgress {
         generation: ScanGeneration,
         state: ScanState,
@@ -176,6 +182,21 @@ impl StoreHandle {
             event,
             cursor,
             health: Some(Box::new(health)),
+            reply,
+        })
+        .await?;
+        response.await.map_err(|_| StoreError::WriterStopped)?
+    }
+
+    pub async fn ingest_otlp(
+        &self,
+        evidence: Vec<OtlpEvidence>,
+        received_at_ms: i64,
+    ) -> StoreReply<OtlpCommitSummary> {
+        let (reply, response) = oneshot::channel();
+        self.send(StoreCommand::IngestOtlp {
+            evidence,
+            received_at_ms,
             reply,
         })
         .await?;

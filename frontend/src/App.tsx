@@ -10,7 +10,7 @@ import { IgnoredSessionsPanel } from './components/IgnoredSessionsPanel'
 import { SessionList } from './components/SessionList'
 import { isTerminalScanState } from './hooks/catalogPolling'
 import { useSessionCatalog } from './hooks/useSessionCatalog'
-import type { CatalogSnapshot, SessionRecord } from './model/catalog'
+import type { CatalogSnapshot, OtlpStatus, SessionRecord } from './model/catalog'
 import { isEmptyCatalogScanState } from './model/catalogPresentation'
 
 type CatalogViewProps = {
@@ -38,6 +38,10 @@ type CatalogViewProps = {
   onClearConfirmationChange: (value: string) => void
   onConfirmClear: () => Promise<void>
   onRestore: (ignoredId: string) => Promise<void>
+  otlpStatus: OtlpStatus | null
+  otlpPending: boolean
+  otlpError: string | null
+  onToggleOtlp: (enabled: boolean) => Promise<void>
 }
 
 export function CatalogView({
@@ -65,6 +69,10 @@ export function CatalogView({
   onClearConfirmationChange,
   onConfirmClear,
   onRestore,
+  otlpStatus,
+  otlpPending,
+  otlpError,
+  onToggleOtlp,
 }: CatalogViewProps) {
   const hasSessions = snapshot !== null && snapshot.sessions.length > 0
   const showEmptyState =
@@ -125,7 +133,15 @@ export function CatalogView({
         </div>
 
         {error !== null ? <p role="alert" className="catalog-error">{error}</p> : null}
-        {snapshot !== null ? <CatalogStatus snapshot={snapshot} /> : null}
+        {snapshot !== null ? (
+          <CatalogStatus
+            snapshot={snapshot}
+            otlpStatus={otlpStatus}
+            otlpPending={otlpPending}
+            otlpError={otlpError}
+            onToggleOtlp={onToggleOtlp}
+          />
+        ) : null}
         {showPartialWarning ? (
           <p className="catalog-warning" role="status">
             {hasSessions
@@ -240,6 +256,12 @@ function App() {
       onConfirmClear={confirmClear}
       onRestore={async (ignoredId) => {
         await catalog.restoreRecord(ignoredId)
+      }}
+      otlpStatus={catalog.otlpStatus}
+      otlpPending={catalog.otlpPending}
+      otlpError={catalog.otlpError}
+      onToggleOtlp={async (enabled) => {
+        await catalog.setOtlpEnabled(enabled)
       }}
     />
   )

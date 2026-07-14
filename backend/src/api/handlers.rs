@@ -1,7 +1,10 @@
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::http::header::{CONTENT_TYPE, HeaderName};
 use axum::response::{IntoResponse, Response};
+use chrono::Utc;
 use uuid::Uuid;
 
 use crate::domain::session::{IgnoredId, RecordId, ScanReason};
@@ -12,8 +15,10 @@ use crate::store::{
 use super::ApiState;
 use super::dto::{
     CatalogSnapshotDto, ClearSessionsConflictResponse, ClearSessionsRequest, ClearSessionsResponse,
-    EmptyMutationRequest,
+    EmptyMutationRequest, OtlpEvidenceDto, OtlpStatusDto, OtlpToggleRequest,
 };
+
+const OTLP_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-codex-profiler-token");
 
 pub async fn get_catalog(
     State(state): State<ApiState>,
@@ -28,6 +33,73 @@ pub async fn get_catalog(
         &state.resolved_codex_home,
         &state.security,
     )))
+}
+
+pub async fn get_otlp(State(state): State<ApiState>) -> Json<OtlpStatusDto> {
+    Json(OtlpStatusDto::from(state.otlp.status()))
+}
+
+pub async fn get_session_evidence(
+    State(state): State<ApiState>,
+    Path(record_id): Path<String>,
+) -> Result<Json<Vec<OtlpEvidenceDto>>, ApiError> {
+    let record_id = Uuid::parse_str(&record_id)
+        .map(RecordId)
+        .map_err(|_| ApiError::BadRequest)?;
+    let evidence = state
+        .query
+        .otlp_evidence_for_record(record_id)
+        .await
+        .map_err(ApiError::from_store)?
+        .into_iter()
+        .map(OtlpEvidenceDto::from)
+        .collect();
+    Ok(Json(evidence))
+}
+
+pub async fn set_otlp(
+    State(state): State<ApiState>,
+    Json(request): Json<OtlpToggleRequest>,
+) -> Json<OtlpStatusDto> {
+    state.otlp.set_enabled(request.enabled);
+    Json(OtlpStatusDto::from(state.otlp.status()))
+}
+
+pub async fn ingest_otlp(
+    State(state): State<ApiState>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    if !state.otlp.enabled() {
+        return Err(ApiError::NotFound);
+    }
+    let token = headers
+        .get(&OTLP_TOKEN_HEADER)
+        .and_then(|value| value.to_str().ok());
+    if token != Some(state.security.mutation_token()) {
+        return Err(ApiError::Forbidden);
+    }
+    let content_type = headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .unwrap_or_default();
+    let evidence = match crate::otlp::decode_payload(content_type, &body) {
+        Ok(evidence) => evidence,
+        Err(_) => {
+            state.otlp.record_rejection();
+            return Err(ApiError::BadRequest);
+        }
+    };
+    let received_at_ms = Utc::now().timestamp_millis();
+    let summary = state
+        .store
+        .ingest_otlp(evidence, received_at_ms)
+        .await
+        .map_err(ApiError::from_store)?;
+    state.otlp.record_ingest(summary, received_at_ms);
+    Ok(StatusCode::OK)
 }
 
 pub async fn delete_session(
@@ -105,6 +177,7 @@ pub async fn restore_ignored(
 
 pub enum ApiError {
     BadRequest,
+    Forbidden,
     NotFound,
     Internal,
 }
@@ -122,6 +195,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match self {
             Self::BadRequest => StatusCode::BAD_REQUEST,
+            Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };

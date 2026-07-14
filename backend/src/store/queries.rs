@@ -25,6 +25,17 @@ pub struct CatalogDbSnapshot {
     pub ignored: Vec<IgnoredSessionRecord>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtlpEvidenceRecord {
+    pub event_name: String,
+    pub tool_kind: Option<String>,
+    pub status: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub occurred_at_ms: i64,
+    pub observed_at_ms: i64,
+    pub match_state: String,
+}
+
 #[derive(Clone)]
 pub struct CatalogQuery {
     pool: SqlitePool,
@@ -143,6 +154,40 @@ impl CatalogQuery {
             sessions,
             ignored,
         })
+    }
+
+    pub async fn otlp_evidence_for_record(
+        &self,
+        record_id: RecordId,
+    ) -> StoreReply<Vec<OtlpEvidenceRecord>> {
+        let rows = sqlx::query(
+            "SELECT event_name, tool_kind, status, duration_ms, occurred_at_ms, observed_at_ms, match_state FROM otlp_evidence WHERE record_id = ? ORDER BY observed_at_ms ASC, event_name ASC",
+        )
+        .bind(record_id.0.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(store_database_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(OtlpEvidenceRecord {
+                    event_name: row.try_get("event_name").map_err(store_database_error)?,
+                    tool_kind: row.try_get("tool_kind").map_err(store_database_error)?,
+                    status: row.try_get("status").map_err(store_database_error)?,
+                    duration_ms: row
+                        .try_get::<Option<i64>, _>("duration_ms")
+                        .map_err(store_database_error)?
+                        .map(from_storage_u64)
+                        .transpose()?,
+                    occurred_at_ms: row
+                        .try_get("occurred_at_ms")
+                        .map_err(store_database_error)?,
+                    observed_at_ms: row
+                        .try_get("observed_at_ms")
+                        .map_err(store_database_error)?,
+                    match_state: row.try_get("match_state").map_err(store_database_error)?,
+                })
+            })
+            .collect()
     }
 }
 

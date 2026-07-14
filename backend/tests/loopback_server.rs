@@ -103,6 +103,7 @@ impl AppFixture {
             static_root: self.static_root.path().to_path_buf(),
             port: 0,
             open_browser,
+            otlp_enabled: false,
         }
     }
 }

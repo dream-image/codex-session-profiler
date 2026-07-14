@@ -8,7 +8,7 @@ use tokio::task::JoinHandle;
 use tower_http::services::ServeDir;
 
 use crate::api::security::{ApiSecurityState, ProcessSecurityState};
-use crate::api::{ApiState, api_routes, apply_api_security};
+use crate::api::{ApiState, api_routes, apply_api_security, otlp_routes};
 use crate::config::{AppConfig, database_path, ensure_private_data_permissions};
 use crate::source::codex_catalog::CodexCatalogAdapter;
 use crate::source::{
@@ -147,11 +147,14 @@ async fn start_app_with(
         scan_handle.clone(),
         config.codex_home.to_string_lossy().into_owned(),
         security,
-    );
+    )
+    .with_otlp_state(crate::otlp::OtlpState::new(config.otlp_enabled));
     let service = apply_api_security(
-        api_routes(state).fallback_service(
-            ServeDir::new(config.static_root.clone()).append_index_html_on_directories(true),
-        ),
+        api_routes(state.clone())
+            .merge(otlp_routes(state))
+            .fallback_service(
+                ServeDir::new(config.static_root.clone()).append_index_html_on_directories(true),
+            ),
         api_security,
     );
     let server_task = tokio::spawn(axum::serve(listener, service).into_future());
@@ -250,6 +253,7 @@ mod tests {
             static_root: static_root.path().to_path_buf(),
             port: 0,
             open_browser: false,
+            otlp_enabled: false,
         };
 
         let runtime = start_app_with(config, adapter, Arc::new(NoopBrowserOpener))
