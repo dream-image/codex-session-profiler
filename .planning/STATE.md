@@ -5,16 +5,16 @@ milestone_name: milestone
 current_phase: 01
 current_phase_name: session
 status: executing
-stopped_at: Completed 01-04-PLAN.md
-last_updated: "2026-07-14T12:37:53.728Z"
+stopped_at: Completed 01-05-PLAN.md
+last_updated: "2026-07-14T13:11:28.023Z"
 last_activity: 2026-07-14
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 13
-  completed_plans: 4
-  percent: 31
+  completed_plans: 5
+  percent: 38
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 ## Current Position
 
 Phase: 01 (session) — EXECUTING
-Plan: 5 of 13
+Plan: 6 of 13
 Status: Ready to execute
 Last activity: 2026-07-14 — Phase 01 execution started
 
-Progress: [███░░░░░░░] 31%
+Progress: [████░░░░░░] 38%
 
 ## Performance Metrics
 
@@ -59,6 +59,7 @@ Progress: [███░░░░░░░] 31%
 | Phase 01 P02 | 4 min | 3 tasks | 19 files |
 | Phase 01 P03 | 14 min | 2 tasks | 3 files |
 | Phase 01 P04 | 10 min | 2 tasks | 7 files |
+| Phase 01 P05 | 22 min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -80,6 +81,8 @@ Recent decisions affecting current work:
 - [Phase 01]: Compare resolved CODEX_HOME with the canonical physical fixture root. — This prevents macOS /var and /private/var aliases from producing false failures.
 - [Phase 01]: Bind SourceSessionId as hyphenated SQLite text without Display or serialization. — This preserves typed internal identity and redacted diagnostics while matching the text schema contract.
 - [Phase 01]: Project raw Codex bytes synchronously before any SafeEventSink await. — Only versioned NormalizedEvent values may cross the asynchronous source boundary.
+- [Phase 01]: Keep ClearAll and Restore message contracts final while deferring their quiescence and fence execution to plan 01-12. — Later management hardening can consume stable typed contracts without redefining the store boundary.
+- [Phase 01]: Use one read-only SQLite transaction for the entire path-free catalog snapshot. — Every consumer observes app state, sessions, ignored rows, and revision from one committed database snapshot.
 
 ### Pending Todos
 
@@ -101,6 +104,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-14T12:37:29.654Z
-Stopped at: Completed 01-04-PLAN.md
+Last session: 2026-07-14T13:10:49.142Z
+Stopped at: Completed 01-05-PLAN.md
 Resume file: None
