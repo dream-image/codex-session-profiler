@@ -63,7 +63,10 @@ zstd = "=0.13.3"
 CREATE TABLE normalized_events (
     idempotency_key TEXT PRIMARY KEY NOT NULL,
     source_session_id TEXT NOT NULL,
-    source_revision INTEGER NOT NULL CHECK (source_revision >= 0),
+    source_revision TEXT NOT NULL CHECK (
+        length(source_revision) BETWEEN 3 AND 64
+        AND (source_revision GLOB 'o1:*' OR source_revision GLOB 'l1:*')
+    ),
     occurred_at_ms INTEGER NOT NULL,
     UNIQUE (source_kind, source_session_id, event_kind, source_revision)
 );
@@ -169,7 +172,7 @@ pub struct NormalizedEventV1 {
     pub source_kind: SourceKind,
     pub event_kind: EventKind,
     pub source_session_id: SourceSessionId,
-    pub source_revision: u64,
+    pub source_revision: String,
     pub occurred_at_ms: i64,
     pub observed_at_ms: i64,
     pub archived: bool,
@@ -597,6 +600,10 @@ Use `serverInstanceId:revision` to detect committed changes, retain the previous
 **Sources:** `backend/src/source/mod.rs:32-46`; `backend/src/source/codex_catalog.rs:409-425`; `backend/src/api/handlers.rs:106-130`; `frontend/src/components/CatalogStatus.tsx:18-45`.
 
 Map filesystem failures to typed source errors, count malformed/unknown/schema/clock issues as structured warnings, and reserve `offline` for unreadable/missing source or failed watcher/reconcile. Render warnings and `unknown` lag without exposing source internals.
+
+The warning reason identifiers and user-facing labels are fixed for Phase 2: `unknown_event` → `未知事件`, `parse_failure` → `格式解析失败`, `cursor_rebuild` → `游标重建`, `clock_anomaly` → `时钟异常`, `source_unreadable` → `来源不可读`, and `source_missing` → `来源消失`. When source time is missing, invalid, in the future, or otherwise cannot support a trustworthy calculation, persist `lag.kind = unknown` with the exact reason identifier `clock_anomaly`, `source_unreadable`, or `source_missing`; the UI copy is respectively `采集延迟：unknown（时钟异常）`, `采集延迟：unknown（来源不可读）`, or `采集延迟：unknown（来源消失）`. A reliable value uses `采集延迟：{value}`. Privacy-test output may contain only booleans, counts, and these fixed labels; never print or persist canary, path, physical identity, cursor, or raw payload values.
+
+Active and archive fixtures must feed the same logical event through both readers and assert equal `TEXT` `source_revision` values, one unique fact, and a monotonic archive provenance upgrade.
 
 ## No Analog Found
 

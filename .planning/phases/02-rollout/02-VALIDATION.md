@@ -30,7 +30,7 @@ created: 2026-07-14
 
 | Task ID | Plan | Wave | Requirement | Test Type | Automated Command | Status |
 |---------|------|------|-------------|-----------|-------------------|--------|
-| 02-01-01 | 01 | 0 | SRC-02, HIST-02 | TDD RED/integration | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact` | ⬜ red contract pending |
+| 02-01-01 | 01 | 0 | SRC-02, HIST-02 | TDD RED/integration | `set +e; tail_out=$(cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact 2>&amp;1); tail_status=$?; restart_out=$(cargo test --manifest-path backend/Cargo.toml rollout_restart_dedup --exact 2>&amp;1); restart_status=$?; test "$tail_status" -ne 0 &amp;&amp; test "$restart_status" -ne 0; printf '%s\n%s' "$tail_out" "$restart_out" | rg -q 'test rollout_(tail_complete_line|restart_dedup) \.\.\. FAILED'; printf '%s\n%s' "$tail_out" "$restart_out" | rg -q 'assertion .* failed'` | ⬜ red contract pending |
 | 02-02-01 | 02 | 1 | SRC-02, HIST-02 | compile/schema | `cargo fmt --manifest-path backend/Cargo.toml --all -- --check && cargo check --manifest-path backend/Cargo.toml --all-targets` | ⬜ pending |
 | 02-03-01 | 03 | 2 | SRC-02, HIST-02 | integration | `cargo test --manifest-path backend/Cargo.toml rollout_tail_complete_line --exact` | ⬜ pending |
 | 02-04-01 | 04 | 3 | SRC-02, HIST-02 | compile/static | `cargo check --manifest-path backend/Cargo.toml --all-targets && cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings` | ⬜ pending |
@@ -45,10 +45,11 @@ created: 2026-07-14
 
 ## Wave 0 Requirements
 
-- [ ] Plan 02-01 creates redacted active JSONL, partial-line, restart, and privacy-canary fixtures plus the isolated harness.
+- [ ] Plan 02-01 creates redacted active JSONL, partial-line, restart, and privacy-canary fixtures plus the isolated harness; both named RED tests must compile and fail by assertion.
 - [ ] Plan 02-06 extends the same harness with malformed/unknown/schema-drift, lifecycle status, truncate/replacement/rename, zstd, and active-to-archive overlap fixtures.
 - [ ] Plan 02-07 creates the source-health contract fixture for lag `unknown`, warning counts, partial, and offline.
 - [ ] Plan 02-10 provides the frontend browser/API smoke path for stable `recordId` selection and last-snapshot retention.
+- [ ] Plans 02-07–02-10 assert the fixed delay warning identifiers `clock_anomaly`, `source_unreadable`, and `source_missing` and their exact `采集延迟：unknown（...）` copy; this remains pending execution evidence.
 
 ## Manual-Only Verifications
 

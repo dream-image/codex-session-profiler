@@ -97,6 +97,8 @@ Required state copy:
 
 Warning reason labels must stay metadata-only: `未知事件`, `格式解析失败`, `游标重建`, `时钟异常`, `来源不可读`, or `来源消失`. Never render prompt, reasoning, code, diff, command arguments, tool arguments, tool output, raw rollout lines, physical paths, inode/device values, or raw error payloads.
 
+Delay warning contract: `clock_anomaly`, `source_unreadable`, and `source_missing` are the only reasons that may accompany an unknown lag. Render them as `采集延迟：unknown（时钟异常）`, `采集延迟：unknown（来源不可读）`, and `采集延迟：unknown（来源消失）`; reliable lag remains `采集延迟：{value}`. The backend owns these reason identifiers and the UI maps them verbatim.
+
 ## Registry Safety
 
 | Registry | Blocks Used | Safety Gate |
