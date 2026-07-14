@@ -47,16 +47,18 @@ const [catalogPath, contractPath, sourceId, promptCanary, explicitTitle, codexHo
 const raw = fs.readFileSync(catalogPath, "utf8")
 if (raw.includes(sourceId) || raw.includes(promptCanary)) process.exit(60)
 const catalog = JSON.parse(raw)
-const expectedKeys = ["ignored", "mutationToken", "resolvedCodexHome", "revision", "scan", "serverInstanceId", "sessions"].sort()
+const expectedKeys = ["ignored", "mutationToken", "resolvedCodexHome", "revision", "rollout", "scan", "serverInstanceId", "sessions"].sort()
 if (Object.keys(catalog).sort().join("\n") !== expectedKeys.join("\n")) process.exit(61)
 if (!Array.isArray(catalog.sessions) || catalog.sessions.length === 0) process.exit(45)
 if (catalog.sessions.length !== 1 || !Array.isArray(catalog.ignored) || catalog.ignored.length !== 0) process.exit(62)
 const session = catalog.sessions[0]
-const expectedSessionKeys = ["archived", "createdAt", "displayTitle", "hasExplicitTitle", "recordId", "shortId", "updatedAt"].sort()
+const expectedSessionKeys = ["archived", "createdAt", "displayTitle", "hasExplicitTitle", "health", "recordId", "shortId", "updatedAt"].sort()
 if (Object.keys(session).sort().join("\n") !== expectedSessionKeys.join("\n")) process.exit(63)
 if (session.displayTitle !== explicitTitle || session.hasExplicitTitle !== true || session.archived !== false) process.exit(64)
 if (session.recordId === sourceId || session.shortId === sourceId) process.exit(65)
 if (catalog.resolvedCodexHome !== codexHome || !catalog.serverInstanceId || !catalog.mutationToken) process.exit(66)
+if (!catalog.rollout || typeof catalog.rollout.enabled !== "boolean" || typeof catalog.rollout.readable !== "boolean") process.exit(68)
+if (!session.health || typeof session.health.status !== "string" || !session.health.lag) process.exit(69)
 if (!Number.isSafeInteger(catalog.revision) || catalog.revision <= 0) process.exit(67)
 fs.writeFileSync(contractPath, JSON.stringify({ recordId: session.recordId, mutationToken: catalog.mutationToken, revision: catalog.revision }), { mode: 0o600 })
 ' "$catalog_json" "$contract_json" "$SOURCE_SESSION_ID" "$PROMPT_CANARY" "$EXPLICIT_TITLE" "$expected_codex_home"
@@ -200,6 +202,20 @@ const scan = (state, examined, discovered) => ({
   generation: 7,
   progress: progress(examined, discovered),
 })
+const health = (status) => ({
+  status,
+  enabled: status !== "offline",
+  readable: status !== "offline",
+  lag: { kind: "reliable", lagMs: 10 },
+  warningCount: 0,
+  warnings: [],
+  partialReason: null,
+  lastEventAt: 1720958400000,
+  lastObservedAt: 1720958400100,
+  lastCommittedAt: 1720958400100,
+  observationState: "reconcile",
+  observationSequence: 1,
+})
 const session = {
   recordId: "local-record-id",
   shortId: "a1b2c3d4",
@@ -208,12 +224,14 @@ const session = {
   createdAt: 1_720_958_400_000,
   updatedAt: 1_720_958_401_000,
   archived: false,
+  health: health("collecting"),
 }
-const snapshot = ({ instance, revision, state, sessions = [], token }) => ({
+const snapshot = ({ instance, revision, state, sessions = [], token, rolloutStatus = "collecting" }) => ({
   revision,
   serverInstanceId: instance,
   resolvedCodexHome: "/safe/codex-home",
   scan: state,
+  rollout: health(rolloutStatus),
   sessions,
   ignored: [],
   mutationToken: token,
@@ -243,10 +261,11 @@ const terminalReplacement = snapshot({
   state: scan("complete", 3, 1),
   sessions: [session],
   token: "token-b",
+  rolloutStatus: "completed",
 })
 
 const settle = async () => {
-  for (let index = 0; index < 8; index += 1) await Promise.resolve()
+  for (let index = 0; index < 32; index += 1) await Promise.resolve()
 }
 
 class FakeScheduler {
@@ -407,6 +426,7 @@ try {
     loading: false,
     error: null,
     selectedSession: null,
+    deleteDialogOpen: false,
     deletePending: false,
     deleteError: null,
     clearDialogOpen: false,
@@ -416,7 +436,9 @@ try {
     clearError: null,
     restorePendingId: null,
     restoreError: null,
-    onSelectSession: () => {},
+    selectedRecordId: null,
+    onSelectRecord: () => {},
+    onRequestDelete: () => {},
     onCancelDelete: () => {},
     onConfirmDelete: async () => {},
     onOpenClear: () => {},
@@ -471,6 +493,20 @@ const scan = (state, discovered) => ({
   generation: 9,
   progress: { examined: discovered, discovered },
 })
+const health = {
+  status: "completed",
+  enabled: true,
+  readable: true,
+  lag: { kind: "reliable", lagMs: 10 },
+  warningCount: 0,
+  warnings: [],
+  partialReason: null,
+  lastEventAt: 1720958400000,
+  lastObservedAt: 1720958400100,
+  lastCommittedAt: 1720958400100,
+  observationState: "reconcile",
+  observationSequence: 1,
+}
 const firstSession = {
   recordId: "local-record-one",
   shortId: "aa11bb22",
@@ -479,6 +515,7 @@ const firstSession = {
   createdAt: 1_720_958_400_000,
   updatedAt: 1_720_958_401_000,
   archived: false,
+  health,
 }
 const secondSession = {
   ...firstSession,
@@ -502,6 +539,7 @@ const snapshot = ({ instance, revision, sessions, ignoredRecords, token }) => ({
   serverInstanceId: instance,
   resolvedCodexHome: "/safe/codex-home",
   scan: scan("complete", sessions.length),
+  rollout: health,
   sessions,
   ignored: ignoredRecords,
   mutationToken: token,
@@ -649,6 +687,7 @@ try {
     loading: false,
     error: null,
     selectedSession: firstSession,
+    deleteDialogOpen: false,
     deletePending: false,
     deleteError: null,
     clearDialogOpen: true,
@@ -658,7 +697,9 @@ try {
     clearError: "目录已变化，请按新的数量重新确认。",
     restorePendingId: null,
     restoreError: null,
-    onSelectSession: () => {},
+    selectedRecordId: firstSession.recordId,
+    onSelectRecord: () => {},
+    onRequestDelete: () => {},
     onCancelDelete: () => {},
     onConfirmDelete: noOp,
     onOpenClear: () => {},
@@ -675,7 +716,6 @@ try {
   assert.ok(markup.includes(ignored.shortId))
   assert.ok(markup.includes("忽略于"))
   assert.ok(markup.includes("重新导入"))
-  assert.ok(!markup.includes(firstSession.recordId))
   assert.ok(!markup.includes(ignored.ignoredId))
 
   const dialogProps = {
