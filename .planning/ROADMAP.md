@@ -20,7 +20,7 @@
 - Integer phases (1, 2, 3): Planned milestone work
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
-- [ ] **Phase 1: 安全 Session 目录** - 交付首个可运行切片，并固定长期隐私、事件、存储、投影和 API 边界
+- [x] **Phase 1: 安全 Session 目录** - 交付首个可运行切片，并固定长期隐私、事件、存储、投影和 API 边界 (completed 2026-07-14)
 - [ ] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力
 - [ ] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据
 - [ ] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总
@@ -43,7 +43,7 @@
   3. session 目录产生期间，提示词、reasoning、代码、diff、命令参数和工具输出正文不会出现在队列、日志、SQLite 或浏览器响应中。
   4. 用户可以删除一个 session 的分析记录或清空全部记录，并立即看到目录更新。
 
-**Plans**: 12/13 plans executed
+**Plans**: 13/13 plans executed
 Plans:
 **Wave 1**
 
@@ -79,15 +79,14 @@ Plans:
 
 - [x] 01-10-PLAN.md — 扫描进度、增量目录与四类空状态 UI
 - [x] 01-11-PLAN.md — loopback/privacy hardening、动态端口与分离资源启动
-- [x] 01-12-PLAN.md — race-safe delete、clear、restore management backend
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
-- [ ] 01-12-PLAN.md — stale-ingest-safe management 与 restore→next-generation wiring
+- [x] 01-12-PLAN.md — stale-ingest-safe management 与 restore→next-generation wiring
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
-- [ ] 01-13-PLAN.md — 删除、清空、显式重新导入 UI 与 management smoke
+- [x] 01-13-PLAN.md — 删除、清空、显式重新导入 UI 与 management smoke
 
 **UI hint**: yes
 
@@ -165,7 +164,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. 安全 Session 目录 | 12/13 | In Progress|  |
+| 1. 安全 Session 目录 | 13/13 | Complete    | 2026-07-14 |
 | 2. 实时 Rollout 与来源健康 | 0/TBD | Not started | - |
 | 3. OTLP 精确增强 | 0/TBD | Not started | - |
 | 4. 可信五阶段分析 | 0/TBD | Not started | - |
