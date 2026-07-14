@@ -20,7 +20,7 @@
 - [ ] **ANLY-03**: 用户看到的阶段汇总采用互斥墙钟时间，重叠事件不会造成重复计时
 - [ ] **ANLY-04**: 用户看到的 session 耗时只累计活动 turn，不包含两次提问之间的空闲时间
 - [ ] **ANLY-05**: 用户可以定位耗时最长的阶段、API 请求、工具调用和未知区间
-- [ ] **ANLY-06**: 数据延迟、缺失、重建、未知 schema、时钟异常或来源离线时，用户会看到明确警告
+- [x] **ANLY-06**: 数据延迟、缺失、重建、未知 schema、时钟异常或来源离线时，用户会看到明确警告
 
 ### Live Dashboard
 
@@ -80,7 +80,7 @@
 | ANLY-03 | Phase 4 | Pending |
 | ANLY-04 | Phase 4 | Pending |
 | ANLY-05 | Phase 4 | Pending |
-| ANLY-06 | Phase 2 | Pending |
+| ANLY-06 | Phase 2 | Complete |
 | LIVE-01 | Phase 2 | Pending |
 | LIVE-02 | Phase 5 | Pending |
 | LIVE-03 | Phase 5 | Pending |
