@@ -5,7 +5,7 @@ milestone_name: milestone
 current_phase: 01
 current_phase_name: session
 status: executing
-stopped_at: Completed 01-09-PLAN.md
+stopped_at: Completed 01-11-PLAN.md
 last_updated: "2026-07-14T13:56:20.368Z"
 last_activity: 2026-07-14
 last_activity_desc: Phase 01 execution started
@@ -13,8 +13,8 @@ progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 13
-  completed_plans: 9
-  percent: 69
+  completed_plans: 11
+  percent: 85
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 ## Current Position
 
 Phase: 01 (session) — EXECUTING
-Plan: 10 of 13
+Plan: 12 of 13
 Status: Ready to execute
-Last activity: 2026-07-14 — Completed 01-09-PLAN.md
+Last activity: 2026-07-14 — Completed 01-11-PLAN.md
 
-Progress: [███████░░░] 69%
+Progress: [████████░░] 85%
 
 ## Performance Metrics
 
@@ -64,6 +64,8 @@ Progress: [███████░░░] 69%
 | Phase 01 P07 | 14 min | 3 tasks | 8 files |
 | Phase 01 P08 | 14 min | 3 tasks | 6 files |
 | Phase 01 P09 | 5 min | 3 tasks | 3 files |
+| Phase 01 P10 | 10 min | 3 tasks | 12 files |
+| Phase 01 P11 | 15 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -92,6 +94,7 @@ Recent decisions affecting current work:
 - [Phase 01]: Keep frontend catalog access DTO-only and retain the mutation token in memory. — Browser state never needs raw source identity or persisted mutation credentials.
 - [Phase 01]: Serialize scans in one managed generation owner and resolve waiters after terminal commit. — Requests arriving during an active generation cannot reuse an incomplete or stale enumeration.
 - [Phase 01]: Preserve incremental projections and make terminal state, completed generation, and revision the terminal atomic boundary. — Users can see committed partial sessions while each catalog envelope remains internally consistent.
+- [Phase 01]: Use one atomic catalog envelope in the frontend and derive all local request authority from the retained loopback listener. — Polling has no revision join and mutation security shares the bound address.
 
 ### Pending Todos
 
@@ -114,5 +117,5 @@ Items acknowledged and carried forward from previous milestone close:
 ## Session Continuity
 
 Last session: 2026-07-14T13:56:20.361Z
-Stopped at: Completed 01-09-PLAN.md
+Stopped at: Completed 01-11-PLAN.md
 Resume file: None
