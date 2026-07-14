@@ -141,8 +141,9 @@ export class CatalogPollController {
       const snapshot = this.state.snapshot
       if (
         this.running &&
-        snapshot !== null &&
-        !isTerminalScanState(snapshot.scan)
+        (snapshot === null ||
+          this.state.error !== null ||
+          !isTerminalScanState(snapshot.scan))
       ) {
         this.timer = this.scheduler.schedule(() => {
           this.timer = null

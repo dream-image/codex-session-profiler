@@ -142,6 +142,7 @@ async fn start_app_with(
     );
     let server_task = tokio::spawn(axum::serve(listener, service).into_future());
     let url = format!("http://{local_addr}/");
+    println!("Codex Session Profiler started at {url}");
 
     if config.open_browser && browser_opener.open(&url).is_err() {
         eprintln!("Codex Session Profiler is available at {url}");
