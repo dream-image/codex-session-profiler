@@ -104,7 +104,7 @@ Plans:
   3. 用户可以看到 rollout 来源的启用状态、采集延迟、断流和兼容性，并在缺失、重建、未知 schema、时钟异常或离线时看到明确警告。
   4. 应用重启后会从已提交游标继续采集，实时与历史事件各自只出现一次，已有 session 仍可选择。
 
-**Plans:** 2/10 plans executed
+**Plans:** 3/10 plans executed
 
 Plans:
 **Wave 1**
@@ -114,7 +114,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 02-03-PLAN.md — active JSONL tail 与 committed polling
+- [x] 02-03-PLAN.md — active JSONL tail 与 committed polling
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -204,7 +204,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. 安全 Session 目录 | 13/13 | Complete    | 2026-07-14 |
-| 2. 实时 Rollout 与来源健康 | 2/10 | In Progress|  |
+| 2. 实时 Rollout 与来源健康 | 3/10 | In Progress|  |
 | 3. OTLP 精确增强 | 0/TBD | Not started | - |
 | 4. 可信五阶段分析 | 0/TBD | Not started | - |
 | 5. 交互时间线与历史回看 | 0/TBD | Not started | - |
