@@ -2,6 +2,7 @@ pub mod codex_catalog;
 pub mod file_cursor;
 pub mod rollout_contract;
 pub mod rollout_tail;
+pub mod watcher;
 
 use async_trait::async_trait;
 use thiserror::Error;

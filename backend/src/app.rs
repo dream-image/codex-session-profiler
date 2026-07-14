@@ -49,6 +49,7 @@ pub struct AppRuntime {
     _scanner_owner: CatalogScannerOwner,
     scan_handle: CatalogScanHandle,
     _browser_opener: Arc<dyn BrowserOpener>,
+    _rollout_watcher: Option<crate::source::watcher::RolloutWatcher>,
     scan_task: JoinHandle<()>,
     server_task: JoinHandle<std::io::Result<()>>,
 }
@@ -123,6 +124,15 @@ async fn start_app_with(
     let (scanner_owner, scan_handle) =
         spawn_managed_catalog_scanner_owner(adapter, store.clone(), Some(generation));
 
+    let (rollout_watcher, wake_receiver) =
+        match crate::source::watcher::start(&config.codex_home.join("sessions"))
+            .ok()
+            .flatten()
+        {
+            Some((watcher, receiver)) => (Some(watcher), Some(receiver)),
+            None => (None, None),
+        };
+
     let listener = bind_loopback(config.port)
         .await
         .context("unable to bind loopback listener")?;
@@ -157,8 +167,20 @@ async fn start_app_with(
         let _ = startup_handle.request(ScanReason::Startup).await;
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.tick().await;
+        let mut wake_receiver = wake_receiver;
         loop {
-            interval.tick().await;
+            if let Some(receiver) = wake_receiver.as_mut() {
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    wake = receiver.recv() => {
+                        if wake.is_none() {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                interval.tick().await;
+            }
             if startup_handle.request(ScanReason::Rescan).await.is_err() {
                 break;
             }
@@ -172,6 +194,7 @@ async fn start_app_with(
         _scanner_owner: scanner_owner,
         scan_handle,
         _browser_opener: browser_opener,
+        _rollout_watcher: rollout_watcher,
         scan_task,
         server_task,
     })
