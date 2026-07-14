@@ -21,7 +21,7 @@
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: 安全 Session 目录** - 交付首个可运行切片，并固定长期隐私、事件、存储、投影和 API 边界 (completed 2026-07-14)
-- [ ] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力
+- [x] **Phase 2: 实时 Rollout 与来源健康** - 在同一管线上交付稳定的实时采集、session 状态与恢复能力 (completed 2026-07-15)
 - [ ] **Phase 3: OTLP 精确增强** - 以可选适配器加入精确耗时，并安全融合双源证据
 - [ ] **Phase 4: 可信五阶段分析** - 交付可解释、互斥且可重放的阶段核算与瓶颈汇总
 - [ ] **Phase 5: 交互时间线与历史回看** - 完成实时与历史 session 的完整分析主路径
@@ -104,7 +104,7 @@ Plans:
   3. 用户可以看到 rollout 来源的启用状态、采集延迟、断流和兼容性，并在缺失、重建、未知 schema、时钟异常或离线时看到明确警告。
   4. 应用重启后会从已提交游标继续采集，实时与历史事件各自只出现一次，已有 session 仍可选择。
 
-**Plans:** 8/10 plans executed
+**Plans:** 10/10 plans executed
 
 Plans:
 **Wave 1**
@@ -138,11 +138,11 @@ Plans:
 
 **Wave 8** *(blocked on Wave 7 completion)*
 
-- [ ] 02-09-PLAN.md — 多 session 稳定选择与健康 UI
+- [x] 02-09-PLAN.md — 多 session 稳定选择与健康 UI
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
-- [ ] 02-10-PLAN.md — 前端 polling smoke
+- [x] 02-10-PLAN.md — 前端 polling smoke
 
 **UI hint**: yes
 
@@ -204,7 +204,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. 安全 Session 目录 | 13/13 | Complete    | 2026-07-14 |
-| 2. 实时 Rollout 与来源健康 | 6/10 | In Progress|  |
+| 2. 实时 Rollout 与来源健康 | 10/10 | Complete   | 2026-07-15 |
 | 3. OTLP 精确增强 | 0/TBD | Not started | - |
 | 4. 可信五阶段分析 | 0/TBD | Not started | - |
 | 5. 交互时间线与历史回看 | 0/TBD | Not started | - |

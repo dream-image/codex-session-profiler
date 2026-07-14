@@ -10,7 +10,7 @@
 - [x] **SRC-01**: 用户打开面板后可以自动发现本机 Codex Desktop 的活动与历史 session
 - [x] **SRC-02**: 用户可以近实时看到 rollout 新事件，无需手动刷新或重新导入 session
 - [ ] **SRC-03**: 用户可以选择启用本地 OTLP 接收，以获得 API 请求和工具调用的精确耗时
-- [ ] **SRC-04**: 用户可以看到每个数据源的启用状态、采集延迟、断流和兼容性状态
+- [x] **SRC-04**: 用户可以看到每个数据源的启用状态、采集延迟、断流和兼容性状态
 - [ ] **SRC-05**: 用户看到的 rollout 与 OTLP 数据只在身份明确匹配时合并，不确定事件不会错误归入其他 session
 
 ### Analysis
@@ -24,7 +24,7 @@
 
 ### Live Dashboard
 
-- [ ] **LIVE-01**: 用户可以在多个 session 中选择目标，并看到 collecting、active、idle、completed、partial 或 offline 状态
+- [x] **LIVE-01**: 用户可以在多个 session 中选择目标，并看到 collecting、active、idle、completed、partial 或 offline 状态
 - [ ] **LIVE-02**: 用户可以通过实时更新时间线观察当前 turn 的阶段片段
 - [ ] **LIVE-03**: 用户可以缩放时间线、暂停或恢复自动跟随，并选择查看某个时间范围
 - [ ] **LIVE-04**: 用户可以查看片段类型、起止时间、耗时、状态、证据等级和数据来源
@@ -73,7 +73,7 @@
 | SRC-01 | Phase 1 | Complete |
 | SRC-02 | Phase 2 | Complete |
 | SRC-03 | Phase 3 | Pending |
-| SRC-04 | Phase 2 | Pending |
+| SRC-04 | Phase 2 | Complete |
 | SRC-05 | Phase 3 | Pending |
 | ANLY-01 | Phase 4 | Pending |
 | ANLY-02 | Phase 4 | Pending |
@@ -81,7 +81,7 @@
 | ANLY-04 | Phase 4 | Pending |
 | ANLY-05 | Phase 4 | Pending |
 | ANLY-06 | Phase 2 | Complete |
-| LIVE-01 | Phase 2 | Pending |
+| LIVE-01 | Phase 2 | Complete |
 | LIVE-02 | Phase 5 | Pending |
 | LIVE-03 | Phase 5 | Pending |
 | LIVE-04 | Phase 5 | Pending |
@@ -100,4 +100,4 @@
 
 ---
 *Requirements defined: 2026-07-14*
-*Last updated: 2026-07-14 after roadmap creation*
+*Last updated: 2026-07-15 after Phase 2 completion*
