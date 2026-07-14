@@ -5,16 +5,16 @@ milestone_name: milestone
 current_phase: 01
 current_phase_name: session
 status: executing
-stopped_at: Completed 01-05-PLAN.md
-last_updated: "2026-07-14T13:11:28.023Z"
+stopped_at: Completed 01-06-PLAN.md
+last_updated: "2026-07-14T13:34:44.115Z"
 last_activity: 2026-07-14
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 13
-  completed_plans: 5
-  percent: 38
+  completed_plans: 6
+  percent: 46
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 ## Current Position
 
 Phase: 01 (session) — EXECUTING
-Plan: 6 of 13
+Plan: 7 of 13
 Status: Ready to execute
 Last activity: 2026-07-14 — Phase 01 execution started
 
-Progress: [████░░░░░░] 38%
+Progress: [█████░░░░░] 46%
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Progress: [████░░░░░░] 38%
 | Phase 01 P03 | 14 min | 2 tasks | 3 files |
 | Phase 01 P04 | 10 min | 2 tasks | 7 files |
 | Phase 01 P05 | 22 min | 2 tasks | 7 files |
+| Phase 01 P06 | 19 min | 2 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -83,6 +84,8 @@ Recent decisions affecting current work:
 - [Phase 01]: Project raw Codex bytes synchronously before any SafeEventSink await. — Only versioned NormalizedEvent values may cross the asynchronous source boundary.
 - [Phase 01]: Keep ClearAll and Restore message contracts final while deferring their quiescence and fence execution to plan 01-12. — Later management hardening can consume stable typed contracts without redefining the store boundary.
 - [Phase 01]: Use one read-only SQLite transaction for the entire path-free catalog snapshot. — Every consumer observes app state, sessions, ignored rows, and revision from one committed database snapshot.
+- [Phase 01]: Expose one atomic catalog envelope through independent allowlist DTOs. — Internal source identity and content remain outside the public API shape.
+- [Phase 01]: Serve the committed non-terminal snapshot before running the startup scan. — The UI and API remain responsive while discovery runs in the background.
 
 ### Pending Todos
 
@@ -104,6 +107,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-14T13:10:49.142Z
-Stopped at: Completed 01-05-PLAN.md
+Last session: 2026-07-14T13:34:44.109Z
+Stopped at: Completed 01-06-PLAN.md
 Resume file: None
