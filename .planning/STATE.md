@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 Phase: 06 (完成 OTLP 精确增强闭环：配置、认证与真实数据接入)
 Plan: 3 of 3
 Status: Milestone complete
-Last activity: 2026-07-15 — Phase 06 complete
+Last activity: 2026-07-15 - Completed quick task 260715-f44: 自动写入用户级 ~/.codex/config.toml OTLP 配置，保留其他配置
 
 Progress: [██████████] 100%
 
@@ -136,6 +136,12 @@ None yet.
 - [Phase 2]: 规划时需用目标 Codex Desktop build 样本确认 rollout schema、归档、压缩与 history mode。
 - [Phase 3]: 规划时需端到端校准 Desktop OTLP content type、batch lag、duration 边界与既有 exporter 共存。
 - [Phase 4]: 五阶段证据上限依赖真实 transport；无可靠证据的空档必须保持 unknown。
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 260715-f44 | 自动写入用户级 ~/.codex/config.toml OTLP 配置，保留其他配置 | 2026-07-15 | 4c6e135 | [260715-f44-codex-config-toml-otlp](./quick/260715-f44-codex-config-toml-otlp/) |
 
 ## Deferred Items
 
