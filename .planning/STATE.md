@@ -4,17 +4,17 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 07
 current_phase_name: 修复 OTLP 当前协议兼容、精确区间与健康状态
-status: executing
-stopped_at: Completed 07-01-PLAN.md
-last_updated: "2026-07-15T07:57:40.198Z"
+status: verifying
+stopped_at: Completed 07-02-PLAN.md
+last_updated: "2026-07-15T08:38:04.284Z"
 last_activity: 2026-07-15
-last_activity_desc: Phase 07 plan 01 complete
+last_activity_desc: Phase 07 plan 02 complete
 progress:
   total_phases: 7
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 39
-  completed_plans: 38
-  percent: 97
+  completed_plans: 39
+  percent: 100
 ---
 
 # Project State
@@ -28,18 +28,18 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 
 ## Current Position
 
-Phase: 07 (修复 OTLP 当前协议兼容、精确区间与健康状态) — EXECUTING
+Phase: 07 (修复 OTLP 当前协议兼容、精确区间与健康状态) — COMPLETE
 Plan: 2 of 2
-Status: Ready to execute
-Last activity: 2026-07-15 — Phase 07 plan 01 complete
+Status: Phase complete — ready for verification
+Last activity: 2026-07-15 — Phase 07 plan 02 complete
 
-Progress: [██████████] 97%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 37
+- Total plans completed: 39
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -92,8 +92,9 @@ Progress: [██████████] 97%
 | Phase 06 P01 | 5min | 4 tasks | 7 files |
 | Phase 06 P02 | 5min | 4 tasks | 4 files |
 | Phase 06 P03 | 5min | 4 tasks | 8 files |
-| Phase 07 | 2 | - | planned |
+| Phase 07 | 2 | - | complete |
 | Phase 07 P01 | 3min | 2 tasks | 4 files |
+| Phase 07 P02 | 35min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -127,6 +128,8 @@ Recent decisions affecting current work:
 - [Phase 07]: Preserve historical OTLP evidence while widening the decoder, writer, and SQLite event contract together. — Current Desktop compatibility must not delete already collected evidence.
 - [Phase 07]: Treat occurred_at_ms as the upstream completion timestamp and derive exact starts with checked subtraction. — Current Codex emits duration logs after the operation completes.
 - [Phase 07]: Accept only booleans and exact lowercase true/false strings for success normalization. — Reject ambiguous strings while matching the current exporter contract.
+- [Phase 07]: Auto-enable OTLP only when the resolved Codex config targets the actual bound loopback endpoint and prompt logging is not explicitly enabled. — This removes the first-batch deadlock without accepting stale, remote, or privacy-unsafe exporter configurations.
+- [Phase 07]: Keep configuration detection separate from runtime evidence health. — A matching config yields ready and waiting; only real batches and compatible evidence yield active and compatible.
 
 ### Roadmap Evolution
 
@@ -165,6 +168,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-15T07:57:26.455Z
-Stopped at: Completed 07-01-PLAN.md
+Last session: 2026-07-15T08:37:47.770Z
+Stopped at: Completed 07-02-PLAN.md
 Resume file: None
