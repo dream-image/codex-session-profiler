@@ -309,6 +309,7 @@ pub struct IgnoredSessionDto {
 pub struct OtlpStatusDto {
     endpoint: String,
     enabled: bool,
+    configured: bool,
     status: &'static str,
     received_batches: u64,
     received_records: u64,
@@ -325,6 +326,7 @@ impl From<OtlpStatusSnapshot> for OtlpStatusDto {
         Self {
             endpoint: status.endpoint,
             enabled: status.enabled,
+            configured: status.configured,
             status: status.status.as_str(),
             received_batches: status.received_batches,
             received_records: status.received_records,

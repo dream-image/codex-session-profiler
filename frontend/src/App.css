@@ -323,27 +323,6 @@
   font-size: 0.82rem;
 }
 
-.otlp-config pre {
-  margin: 0;
-  padding: 12px;
-  overflow-x: auto;
-  border-radius: 10px;
-  color: var(--ink-strong);
-  background: #f7f8fb;
-  font-size: 0.76rem;
-  white-space: pre-wrap;
-}
-
-.otlp-config button {
-  margin-top: 8px;
-  padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--ink-strong);
-  background: var(--surface);
-  cursor: pointer;
-}
-
 .otlp-health-metrics {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

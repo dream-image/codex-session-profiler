@@ -73,9 +73,16 @@ pub async fn get_session_analysis(
 pub async fn set_otlp(
     State(state): State<ApiState>,
     Json(request): Json<OtlpToggleRequest>,
-) -> Json<OtlpStatusDto> {
+) -> Result<Json<OtlpStatusDto>, ApiError> {
+    if request.enabled {
+        state
+            .otlp
+            .configure_codex()
+            .await
+            .map_err(|_| ApiError::Internal)?;
+    }
     state.otlp.set_enabled(request.enabled);
-    Json(OtlpStatusDto::from(state.otlp.status()))
+    Ok(Json(OtlpStatusDto::from(state.otlp.status())))
 }
 
 pub async fn ingest_otlp(

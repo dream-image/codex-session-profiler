@@ -142,6 +142,15 @@ async fn start_app_with(
     let otlp_endpoint = format!("http://{local_addr}/v1/logs");
     let security = ProcessSecurityState::new();
     let api_security = ApiSecurityState::new(local_addr.to_string(), &security);
+    let otlp = crate::otlp::OtlpState::new(false)
+        .with_endpoint(otlp_endpoint)
+        .with_config_path(config.codex_home.join("config.toml"));
+    if config.otlp_enabled {
+        otlp.configure_codex()
+            .await
+            .context("unable to configure Codex OTLP exporter")?;
+        otlp.set_enabled(true);
+    }
     let state = ApiState::new(
         query.clone(),
         store.clone(),
@@ -149,7 +158,7 @@ async fn start_app_with(
         config.codex_home.to_string_lossy().into_owned(),
         security,
     )
-    .with_otlp_state(crate::otlp::OtlpState::new(config.otlp_enabled).with_endpoint(otlp_endpoint));
+    .with_otlp_state(otlp);
     let service = apply_api_security(
         api_routes(state.clone())
             .merge(otlp_routes(state))

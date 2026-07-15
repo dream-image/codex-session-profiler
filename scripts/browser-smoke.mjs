@@ -153,6 +153,7 @@ const analysis = {
 const otlpStatus = {
   endpoint: 'http://127.0.0.1:4767/v1/logs',
   enabled: true,
+  configured: true,
   status: 'active',
   receivedBatches: 2,
   receivedRecords: 3,
@@ -407,7 +408,7 @@ const main = async () => {
     await waitFor(page, `document.querySelector('.analysis-evidence-summary')?.textContent?.includes('OTLP 精确片段 2')`)
     await waitFor(page, `document.querySelector('.otlp-health')?.textContent?.includes('已匹配2')`)
     await waitFor(page, `document.querySelector('.otlp-health')?.textContent?.includes('拒绝批次1')`)
-    await waitFor(page, `document.querySelector('.otlp-config')?.textContent?.includes('http://127.0.0.1:4767/v1/logs')`)
+    await waitFor(page, `document.querySelector('.otlp-config')?.textContent?.includes('已自动写入 ~/.codex/config.toml')`)
     await evaluate(page, `document.querySelector('.timeline-controls button:nth-child(2)').click()`)
     await evaluate(page, `document.querySelector('.timeline-controls button:nth-child(3)').click()`)
     await evaluate(page, `document.querySelectorAll('.timeline-segment')[1].click()`)

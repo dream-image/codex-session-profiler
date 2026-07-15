@@ -63,12 +63,6 @@ export function CatalogStatus({
   onToggleOtlp = async () => {},
 }: CatalogStatusProps) {
   const { scan } = snapshot
-  const otlpConfig = otlpStatus === null ? '' : [
-    '[otel]',
-    'log_user_prompt = false',
-    `exporter = { otlp-http = { endpoint = "${otlpStatus.endpoint}", protocol = "binary" } }`,
-  ].join('\n')
-
   return (
     <section className="catalog-status" aria-live="polite">
       <div>
@@ -159,14 +153,11 @@ export function CatalogStatus({
         </div>
         {otlpStatus?.enabled ? (
           <div className="otlp-config">
-            <p>把以下内容写入用户级 ~/.codex/config.toml，然后重启 Codex Desktop。</p>
-            <pre>{otlpConfig}</pre>
-            <button
-              type="button"
-              onClick={() => void navigator.clipboard?.writeText(otlpConfig)}
-            >
-              复制配置
-            </button>
+            <p>
+              {otlpStatus.configured
+                ? '已自动写入 ~/.codex/config.toml，重启 Codex Desktop 后生效。'
+                : '正在写入 ~/.codex/config.toml。'}
+            </p>
           </div>
         ) : null}
         {otlpStatus !== null ? (

@@ -4,6 +4,7 @@ pub mod app;
 pub mod config;
 pub mod domain;
 pub mod otlp;
+pub mod otlp_config;
 pub mod privacy;
 pub mod projection;
 pub mod source;

@@ -108,6 +108,7 @@ export type CatalogSnapshot = {
 export type OtlpStatus = {
   readonly endpoint: string
   readonly enabled: boolean
+  readonly configured: boolean
   readonly status: 'disabled' | 'ready' | 'active' | 'idle'
   readonly receivedBatches: number
   readonly receivedRecords: number

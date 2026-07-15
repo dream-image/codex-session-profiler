@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
@@ -42,6 +43,7 @@ pub struct OtlpCommitSummary {
 pub struct OtlpStatusSnapshot {
     pub endpoint: String,
     pub enabled: bool,
+    pub configured: bool,
     pub status: OtlpStatus,
     pub received_batches: u64,
     pub received_records: u64,
@@ -75,7 +77,9 @@ impl OtlpStatus {
 #[derive(Clone)]
 pub struct OtlpState {
     endpoint: Arc<str>,
+    config_path: Option<Arc<PathBuf>>,
     enabled: Arc<AtomicBool>,
+    configured: Arc<AtomicBool>,
     received_batches: Arc<AtomicU64>,
     received_records: Arc<AtomicU64>,
     matched_records: Arc<AtomicU64>,
@@ -90,7 +94,9 @@ impl OtlpState {
     pub fn new(enabled: bool) -> Self {
         Self {
             endpoint: Arc::from(""),
+            config_path: None,
             enabled: Arc::new(AtomicBool::new(enabled)),
+            configured: Arc::new(AtomicBool::new(false)),
             received_batches: Arc::new(AtomicU64::new(0)),
             received_records: Arc::new(AtomicU64::new(0)),
             matched_records: Arc::new(AtomicU64::new(0)),
@@ -107,12 +113,27 @@ impl OtlpState {
         self
     }
 
+    pub fn with_config_path(mut self, config_path: PathBuf) -> Self {
+        self.config_path = Some(Arc::new(config_path));
+        self
+    }
+
     pub fn enabled(&self) -> bool {
         self.enabled.load(Ordering::Acquire)
     }
 
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
+    }
+
+    pub async fn configure_codex(&self) -> Result<(), crate::otlp_config::OtlpConfigError> {
+        crate::otlp_config::write_otlp_config(
+            self.config_path.as_deref().map(PathBuf::as_path),
+            &self.endpoint,
+        )
+        .await?;
+        self.configured.store(true, Ordering::Release);
+        Ok(())
     }
 
     pub fn record_rejection(&self) {
@@ -159,6 +180,7 @@ impl OtlpState {
         OtlpStatusSnapshot {
             endpoint: self.endpoint.to_string(),
             enabled,
+            configured: self.configured.load(Ordering::Acquire),
             status,
             received_batches: self.received_batches.load(Ordering::Relaxed),
             received_records: self.received_records.load(Ordering::Relaxed),
