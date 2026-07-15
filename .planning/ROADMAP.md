@@ -219,7 +219,7 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -228,3 +228,26 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 3. OTLP 精确增强 | 4/4 | Complete | 2026-07-15 |
 | 4. 可信五阶段分析 | 4/4 | Complete | 2026-07-15 |
 | 5. 交互时间线与历史回看 | 3/3 | Complete | 2026-07-15 |
+| 6. OTLP 精确增强闭环 | 1/3 | In Progress|  |
+
+### Phase 6: 完成 OTLP 精确增强闭环：配置、认证与真实数据接入
+
+**Goal:** 用户可以把 Codex Desktop 的真实 OTLP exporter 接入本机 profiler，并在明确匹配的 Session 中看到 API 请求和工具调用的精确耗时
+**Requirements**: [SRC-03, SRC-05, PRIV-02, LIVE-01]
+**Depends on:** Phase 5
+**Plans:** 1/3 plans executed
+
+Plans:
+
+- [x] 06-01-PLAN.md — loopback OTLP 配置交接与认证边界
+- [ ] 06-02-PLAN.md — 真实 Codex 事件投影、匹配与精确阶段
+- [ ] 06-03-PLAN.md — 前端可见闭环与真实接入验收
+
+**Success Criteria** (what must be TRUE):
+
+  1. 面板显示实际 `/v1/logs` 端点和 user-level Codex OTLP 配置片段；启用后本机 exporter 可提交数据，不依赖浏览器 mutation token。
+  2. `codex.api_request` 和 `codex.tool_result` 的真实 duration 在明确匹配的 Session 中显示为 `exact / otlp` 阶段。
+  3. 关闭、错误 Host、超大、未知或不明确身份的 OTLP 不会污染业务分析；rollout-only 模式继续可用。
+  4. 用户选中 Session 后能在卡片下方看到分析面板，OTLP 到达后无需整页刷新即可看到更新。
+
+**UI hint**: yes
