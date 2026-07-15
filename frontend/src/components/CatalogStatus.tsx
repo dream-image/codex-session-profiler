@@ -39,6 +39,15 @@ function readableLabel(value: boolean): string {
   return value ? '是' : '否'
 }
 
+function receivedLabel(timestamp: number | null): string {
+  if (timestamp === null) return '尚未收到数据'
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(new Date(timestamp))
+}
+
 const otlpLabels: Record<OtlpStatus['status'], string> = {
   disabled: '未启用',
   ready: '接收器已启用，等待 Codex 数据',
@@ -160,13 +169,22 @@ export function CatalogStatus({
             </button>
           </div>
         ) : null}
-        {otlpStatus !== null && otlpStatus.receivedRecords > 0 ? (
+        {otlpStatus !== null ? (
           <dl className="otlp-health-metrics">
             <div><dt>批次</dt><dd>{otlpStatus.receivedBatches}</dd></div>
             <div><dt>记录</dt><dd>{otlpStatus.receivedRecords}</dd></div>
             <div><dt>已匹配</dt><dd>{otlpStatus.matchedRecords}</dd></div>
             <div><dt>未匹配</dt><dd>{otlpStatus.unmatchedRecords + otlpStatus.ambiguousRecords}</dd></div>
+            <div><dt>拒绝批次</dt><dd>{otlpStatus.rejectedBatches}</dd></div>
           </dl>
+        ) : null}
+        {otlpStatus !== null ? (
+          <p className="otlp-last-received">
+            最近接收：{receivedLabel(otlpStatus.lastReceivedAt)}
+            {otlpStatus.lastLagMs !== null
+              ? ` · 最近批次延迟：${otlpStatus.lastLagMs} ms`
+              : ''}
+          </p>
         ) : null}
         {otlpError !== null ? <p className="catalog-error">{otlpError}</p> : null}
       </div>

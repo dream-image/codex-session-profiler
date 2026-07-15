@@ -24,6 +24,12 @@ const evidenceLabels = {
   unknown: '未知',
 } as const
 
+const sourceLabels: Record<string, string> = {
+  otlp: 'OTLP',
+  rollout: 'Rollout',
+  analysis: '阶段推断',
+}
+
 const formatDuration = (durationMs: number) => {
   if (durationMs < 1000) return `${durationMs} ms`
   return `${(durationMs / 1000).toFixed(2)} s`
@@ -99,6 +105,13 @@ export function SessionAnalysisPanel({
   const selectedSegment = analysis?.segments.find(
     (segment) => `${segment.startAt}-${segment.endAt}-${segment.stage}` === selectedSegmentKey,
   )
+  const exactOtlpSegments = analysis?.segments.filter(
+    ({ evidence, source }) => evidence === 'exact' && source === 'otlp',
+  ) ?? []
+  const exactOtlpDuration = exactOtlpSegments.reduce(
+    (total, segment) => total + segment.durationMs,
+    0,
+  )
   return (
     <section className="analysis-panel" aria-labelledby="analysis-title">
       <div className="analysis-heading">
@@ -124,6 +137,10 @@ export function SessionAnalysisPanel({
             活动耗时：{formatDuration(analysis.activityDurationMs)}
             {analysis.bottleneck !== null ? ` · 最慢阶段：${stageLabels[analysis.bottleneck]}` : ''}
           </p>
+          <div className="analysis-evidence-summary">
+            <span>OTLP 精确片段 <strong>{exactOtlpSegments.length}</strong></span>
+            <span>OTLP 精确耗时 <strong>{formatDuration(exactOtlpDuration)}</strong></span>
+          </div>
           {analysis.segments.length > 0 && timeline !== null ? (
             <>
               <div className="timeline-controls" aria-label="时间线控制">
@@ -175,7 +192,7 @@ export function SessionAnalysisPanel({
                       style={{ left: `${left}%`, width: `${width}%` }}
                       key={key}
                       onClick={() => setSelectedSegmentKey(key)}
-                      title={`${stageLabels[segment.stage]} ${formatDuration(segment.durationMs)}`}
+                      title={`${stageLabels[segment.stage]} ${formatDuration(segment.durationMs)} · ${evidenceLabels[segment.evidence]} · ${sourceLabels[segment.source] ?? segment.source}`}
                     >
                       <span>{stageLabels[segment.stage]}</span>
                     </button>
@@ -184,7 +201,7 @@ export function SessionAnalysisPanel({
               </div>
               {selectedSegment !== undefined ? (
                 <p className="timeline-selection">
-                  {stageLabels[selectedSegment.stage]} · {formatTime(selectedSegment.startAt)} – {formatTime(selectedSegment.endAt)} · {formatDuration(selectedSegment.durationMs)} · {evidenceLabels[selectedSegment.evidence]} · {selectedSegment.source}
+                  {stageLabels[selectedSegment.stage]} · {formatTime(selectedSegment.startAt)} – {formatTime(selectedSegment.endAt)} · {formatDuration(selectedSegment.durationMs)} · {evidenceLabels[selectedSegment.evidence]} · {sourceLabels[selectedSegment.source] ?? selectedSegment.source}
                 </p>
               ) : null}
             </>
