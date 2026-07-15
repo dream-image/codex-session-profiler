@@ -214,7 +214,7 @@ export function SessionAnalysisPanel({
             <span>OTLP 精确耗时 <strong>{formatDuration(exactOtlpDuration)}</strong></span>
           </div>
           {analysis.segments.length > 0 && timeline !== null ? (
-            <>
+            <div className="timeline-workbench">
               <div className="timeline-controls" aria-label="时间线控制">
                 <button type="button" onClick={() => setTimelineZoom(Math.max(1, zoom / 2))} disabled={zoom <= 1}>缩小</button>
                 <button type="button" onClick={() => setTimelineZoom(Math.min(4, zoom * 2))} disabled={zoom >= 4}>放大</button>
@@ -304,7 +304,7 @@ export function SessionAnalysisPanel({
                   {stageLabels[selectedSegment.stage]} / {formatTime(selectedSegment.startAt)} - {formatTime(selectedSegment.endAt)} / {formatDuration(selectedSegment.durationMs)} / {evidenceLabels[selectedSegment.evidence]} / {sourceLabels[selectedSegment.source] ?? selectedSegment.source}
                 </p>
               ) : null}
-            </>
+            </div>
           ) : (
             <p className="analysis-empty">暂无可核算的活动区间。</p>
           )}

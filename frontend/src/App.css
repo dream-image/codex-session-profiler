@@ -729,6 +729,15 @@
   font-family: var(--font-mono);
 }
 
+.timeline-workbench {
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid var(--timeline-border);
+  border-radius: 12px;
+  background: var(--timeline-surface);
+  box-shadow: inset 0 1px 0 var(--timeline-highlight);
+}
+
 .timeline-controls,
 .timeline-boundaries {
   display: flex;
@@ -738,7 +747,7 @@
 
 .timeline-controls {
   flex-wrap: wrap;
-  margin-top: 18px;
+  margin-top: 0;
 }
 
 .timeline-controls button {
@@ -767,9 +776,9 @@
   height: 52px;
   overflow: hidden;
   margin-top: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--timeline-border);
   border-radius: 10px;
-  background: var(--surface-muted);
+  background: var(--timeline-track);
 }
 
 .timeline-segment {
@@ -813,9 +822,9 @@
   height: 34px;
   overflow: hidden;
   margin-top: 10px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--timeline-border);
   border-radius: 8px;
-  background: var(--surface-muted);
+  background: var(--timeline-track);
   touch-action: none;
   user-select: none;
 }
@@ -833,7 +842,7 @@
   top: 0;
   bottom: 0;
   min-width: 1px;
-  opacity: 0.68;
+  opacity: 0.58;
   background: var(--stage-color);
 }
 
@@ -883,7 +892,7 @@
   padding: 8px 10px;
   border-radius: 8px;
   color: var(--ink);
-  background: var(--surface-muted);
+  background: var(--timeline-track);
   font-family: var(--font-mono);
   font-size: 0.67rem;
   line-height: 1.5;
