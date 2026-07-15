@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 
 import type { AnalysisSnapshot, AnalysisStage, SessionRecord } from '../model/catalog'
 
@@ -30,6 +30,19 @@ const sourceLabels: Record<string, string> = {
   analysis: '阶段推断',
 }
 
+const minimumRangeRatio = 0.01
+
+type TimelineDrag = {
+  mode: 'move' | 'start' | 'end'
+  pointerId: number
+  initialX: number
+  initialStart: number
+  initialEnd: number
+}
+
+const clamp = (value: number, minimum: number, maximum: number) =>
+  Math.min(maximum, Math.max(minimum, value))
+
 const formatDuration = (durationMs: number) => {
   if (durationMs < 1000) return `${durationMs} ms`
   return `${(durationMs / 1000).toFixed(2)} s`
@@ -53,6 +66,8 @@ export function SessionAnalysisPanel({
   const [rangeStartRatio, setRangeStartRatio] = useState(0)
   const [rangeEndRatio, setRangeEndRatio] = useState(1)
   const [selectedSegmentKey, setSelectedSegmentKey] = useState<string | null>(null)
+  const timelineNavigatorRef = useRef<HTMLDivElement>(null)
+  const timelineDragRef = useRef<TimelineDrag | null>(null)
 
   useEffect(() => {
     setZoom(1)
@@ -71,6 +86,8 @@ export function SessionAnalysisPanel({
     const end = analysis.activityStartAt + fullDuration * rangeEndRatio
     const visibleDuration = Math.max(end - start, 1)
     return {
+      fullStart: analysis.activityStartAt,
+      fullDuration,
       start,
       end,
       visibleDuration,
@@ -80,25 +97,73 @@ export function SessionAnalysisPanel({
     }
   }, [analysis, rangeStartRatio, rangeEndRatio])
 
-  const updateStartRatio = (value: number) => {
-    setRangeStartRatio(Math.min(value, rangeEndRatio - 0.01))
-    setFollowing(false)
-  }
-
-  const updateEndRatio = (value: number) => {
-    setRangeEndRatio(Math.max(value, rangeStartRatio + 0.01))
-    setFollowing(value >= 0.99)
-  }
-
   const setTimelineZoom = (nextZoom: number) => {
+    const nextWidth = 1 / nextZoom
+    const center = (rangeStartRatio + rangeEndRatio) / 2
+    const nextStart = following
+      ? 1 - nextWidth
+      : clamp(center - nextWidth / 2, 0, 1 - nextWidth)
+    const nextEnd = nextStart + nextWidth
     setZoom(nextZoom)
-    if (nextZoom === 1) {
-      setRangeStartRatio(0)
-      setRangeEndRatio(1)
+    setRangeStartRatio(nextStart)
+    setRangeEndRatio(nextEnd)
+    setFollowing(nextEnd >= 0.999)
+  }
+
+  const toggleFollowing = () => {
+    if (following) {
+      setFollowing(false)
+      return
+    }
+    const width = rangeEndRatio - rangeStartRatio
+    setRangeStartRatio(1 - width)
+    setRangeEndRatio(1)
+    setFollowing(true)
+  }
+
+  const startTimelineDrag = (
+    mode: TimelineDrag['mode'],
+    event: ReactPointerEvent<HTMLElement>,
+  ) => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    timelineDragRef.current = {
+      mode,
+      pointerId: event.pointerId,
+      initialX: event.clientX,
+      initialStart: rangeStartRatio,
+      initialEnd: rangeEndRatio,
+    }
+  }
+
+  const moveTimelineDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = timelineDragRef.current
+    const navigator = timelineNavigatorRef.current
+    if (drag === null || navigator === null || drag.pointerId !== event.pointerId) return
+
+    const delta = (event.clientX - drag.initialX) / navigator.clientWidth
+    let nextStart = drag.initialStart
+    let nextEnd = drag.initialEnd
+
+    if (drag.mode === 'move') {
+      const width = drag.initialEnd - drag.initialStart
+      nextStart = clamp(drag.initialStart + delta, 0, 1 - width)
+      nextEnd = nextStart + width
+    } else if (drag.mode === 'start') {
+      nextStart = clamp(drag.initialStart + delta, 0, drag.initialEnd - minimumRangeRatio)
     } else {
-      setRangeStartRatio(Math.max(0, 1 - 1 / nextZoom))
-      setRangeEndRatio(1)
-      setFollowing(true)
+      nextEnd = clamp(drag.initialEnd + delta, drag.initialStart + minimumRangeRatio, 1)
+    }
+
+    setRangeStartRatio(nextStart)
+    setRangeEndRatio(nextEnd)
+    setZoom(1 / (nextEnd - nextStart))
+    setFollowing(nextEnd >= 0.999)
+  }
+
+  const stopTimelineDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (timelineDragRef.current?.pointerId === event.pointerId) {
+      timelineDragRef.current = null
     }
   }
 
@@ -144,36 +209,12 @@ export function SessionAnalysisPanel({
           {analysis.segments.length > 0 && timeline !== null ? (
             <>
               <div className="timeline-controls" aria-label="时间线控制">
-                <button type="button" onClick={() => setTimelineZoom(Math.max(1, zoom / 2))} disabled={zoom === 1}>缩小</button>
-                <button type="button" onClick={() => setTimelineZoom(Math.min(4, zoom * 2))} disabled={zoom === 4}>放大</button>
-                <button type="button" onClick={() => setFollowing(!following)}>
+                <button type="button" onClick={() => setTimelineZoom(Math.max(1, zoom / 2))} disabled={zoom <= 1}>缩小</button>
+                <button type="button" onClick={() => setTimelineZoom(Math.min(4, zoom * 2))} disabled={zoom >= 4}>放大</button>
+                <button type="button" onClick={toggleFollowing}>
                   {following ? '暂停跟随' : '恢复跟随'}
                 </button>
-                <span>视图 {zoom}×</span>
-              </div>
-              <div className="timeline-range-controls">
-                <label>
-                  起点
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={rangeStartRatio}
-                    onChange={(event) => updateStartRatio(Number(event.target.value))}
-                  />
-                </label>
-                <label>
-                  终点
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={rangeEndRatio}
-                    onChange={(event) => updateEndRatio(Number(event.target.value))}
-                  />
-                </label>
+                <span>视图 {zoom >= 10 ? zoom.toFixed(0) : zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}×</span>
               </div>
               <div className="timeline-boundaries">
                 <span>{formatTime(timeline.start)}</span>
@@ -198,6 +239,58 @@ export function SessionAnalysisPanel({
                     </button>
                   )
                 })}
+              </div>
+              <div
+                className="timeline-navigator"
+                ref={timelineNavigatorRef}
+                aria-label="Session 时间线浏览器"
+              >
+                <div className="timeline-navigator-overview" aria-hidden="true">
+                  {analysis.segments.map((segment) => {
+                    const key = `overview-${segment.startAt}-${segment.endAt}-${segment.stage}`
+                    const left = Math.max(0, (segment.startAt - timeline.fullStart) / timeline.fullDuration * 100)
+                    const width = Math.max(0.15, segment.durationMs / timeline.fullDuration * 100)
+                    return (
+                      <span
+                        className={`timeline-navigator-segment stage-${segment.stage}`}
+                        style={{ left: `${left}%`, width: `${width}%` }}
+                        key={key}
+                      />
+                    )
+                  })}
+                </div>
+                <span className="timeline-navigator-shade is-left" style={{ width: `${rangeStartRatio * 100}%` }} />
+                <span className="timeline-navigator-shade is-right" style={{ width: `${(1 - rangeEndRatio) * 100}%` }} />
+                <button
+                  type="button"
+                  className="timeline-navigator-window"
+                  aria-label="拖动时间窗口"
+                  style={{ left: `${rangeStartRatio * 100}%`, width: `${(rangeEndRatio - rangeStartRatio) * 100}%` }}
+                  onPointerDown={(event) => startTimelineDrag('move', event)}
+                  onPointerMove={moveTimelineDrag}
+                  onPointerUp={stopTimelineDrag}
+                  onPointerCancel={stopTimelineDrag}
+                />
+                <button
+                  type="button"
+                  className="timeline-navigator-handle is-left"
+                  aria-label="调整时间窗口起点"
+                  style={{ left: `${rangeStartRatio * 100}%` }}
+                  onPointerDown={(event) => startTimelineDrag('start', event)}
+                  onPointerMove={moveTimelineDrag}
+                  onPointerUp={stopTimelineDrag}
+                  onPointerCancel={stopTimelineDrag}
+                />
+                <button
+                  type="button"
+                  className="timeline-navigator-handle is-right"
+                  aria-label="调整时间窗口终点"
+                  style={{ left: `${rangeEndRatio * 100}%` }}
+                  onPointerDown={(event) => startTimelineDrag('end', event)}
+                  onPointerMove={moveTimelineDrag}
+                  onPointerUp={stopTimelineDrag}
+                  onPointerCancel={stopTimelineDrag}
+                />
               </div>
               {selectedSegment !== undefined ? (
                 <p className="timeline-selection">
