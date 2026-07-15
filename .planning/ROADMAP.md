@@ -229,7 +229,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 4. 可信五阶段分析 | 4/4 | Complete | 2026-07-15 |
 | 5. 交互时间线与历史回看 | 3/3 | Complete | 2026-07-15 |
 | 6. OTLP 精确增强闭环 | 3/3 | Complete    | 2026-07-15 |
-| 7. 修复 OTLP 当前协议兼容、精确区间与健康状态 | 0/2 | Planned | - |
+| 7. 修复 OTLP 当前协议兼容、精确区间与健康状态 | 1/2 | In Progress | - |
 
 ### Phase 6: 完成 OTLP 精确增强闭环：配置、认证与真实数据接入
 
@@ -258,12 +258,12 @@ Plans:
 **Goal:** 当前 Codex Desktop 的 OTLP 数据可以被正确接收、关联和投影，用户能区分“收到批次”与“收到可用于精确分析的兼容证据”
 **Requirements**: [SRC-03, SRC-04, SRC-05, ANLY-02, ANLY-03, ANLY-06, LIVE-04, PRIV-01, PRIV-02]
 **Depends on:** Phase 6
-**Plans:** 2 plans
+**Plans:** 1/2 plans executed
 
 Plans:
 **Wave 1**
 
-- [ ] 07-01-PLAN.md — 当前事件协议、无损存储迁移与完成点 exact 区间
+- [x] 07-01-PLAN.md — 当前事件协议、无损存储迁移与完成点 exact 区间
 
 **Wave 2** *(blocked on Wave 1 completion)*
 

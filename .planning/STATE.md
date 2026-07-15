@@ -3,18 +3,18 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 current_phase: 07
-status: planned
-stopped_at: Phase 7 planning complete — ready to execute
-last_updated: "2026-07-15T07:45:05Z"
+current_phase_name: 修复 OTLP 当前协议兼容、精确区间与健康状态
+status: executing
+stopped_at: Completed 07-01-PLAN.md
+last_updated: "2026-07-15T07:57:40.198Z"
 last_activity: 2026-07-15
-last_activity_desc: Phase 7 planning complete — 2 plans ready
+last_activity_desc: Phase 07 plan 01 complete
 progress:
   total_phases: 7
   completed_phases: 6
   total_plans: 39
-  completed_plans: 37
-  percent: 95
-current_phase_name: 修复 OTLP 当前协议兼容、精确区间与健康状态
+  completed_plans: 38
+  percent: 97
 ---
 
 # Project State
@@ -28,12 +28,12 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 
 ## Current Position
 
-Phase: 07 (修复 OTLP 当前协议兼容、精确区间与健康状态)
-Plan: 0 of 2
+Phase: 07 (修复 OTLP 当前协议兼容、精确区间与健康状态) — EXECUTING
+Plan: 2 of 2
 Status: Ready to execute
-Last activity: 2026-07-15 — Phase 7 planning complete
+Last activity: 2026-07-15 — Phase 07 plan 01 complete
 
-Progress: [█████████░] 95%
+Progress: [██████████] 97%
 
 ## Performance Metrics
 
@@ -93,6 +93,7 @@ Progress: [█████████░] 95%
 | Phase 06 P02 | 5min | 4 tasks | 4 files |
 | Phase 06 P03 | 5min | 4 tasks | 8 files |
 | Phase 07 | 2 | - | planned |
+| Phase 07 P01 | 3min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -123,6 +124,9 @@ Recent decisions affecting current work:
 - [Phase 01]: Preserve incremental projections and make terminal state, completed generation, and revision the terminal atomic boundary. — Users can see committed partial sessions while each catalog envelope remains internally consistent.
 - [Phase 01]: Use one atomic catalog envelope in the frontend and derive all local request authority from the retained loopback listener. — Polling has no revision join and mutation security shares the bound address.
 - [Phase 01]: Management mutations use quiescence, expected snapshot guards, and next-generation completion. — Clear and restore cannot race stale ingest or an active scan.
+- [Phase 07]: Preserve historical OTLP evidence while widening the decoder, writer, and SQLite event contract together. — Current Desktop compatibility must not delete already collected evidence.
+- [Phase 07]: Treat occurred_at_ms as the upstream completion timestamp and derive exact starts with checked subtraction. — Current Codex emits duration logs after the operation completes.
+- [Phase 07]: Accept only booleans and exact lowercase true/false strings for success normalization. — Reject ambiguous strings while matching the current exporter contract.
 
 ### Roadmap Evolution
 
@@ -161,6 +165,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-15T02:48:26.820Z
-Stopped at: Phase 7 planning complete — ready to execute
+Last session: 2026-07-15T07:57:26.455Z
+Stopped at: Completed 07-01-PLAN.md
 Resume file: None
