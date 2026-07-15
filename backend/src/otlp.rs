@@ -191,6 +191,21 @@ impl OtlpState {
         Ok(())
     }
 
+    pub async fn enable_if_codex_configured(
+        &self,
+    ) -> Result<bool, crate::otlp_config::OtlpConfigError> {
+        let configured = crate::otlp_config::matches_otlp_config(
+            self.config_path.as_deref().map(PathBuf::as_path),
+            &self.endpoint,
+        )
+        .await?;
+        self.configured.store(configured, Ordering::Release);
+        if configured {
+            self.set_enabled(true);
+        }
+        Ok(configured)
+    }
+
     pub fn record_rejection(&self) {
         self.rejected_batches.fetch_add(1, Ordering::Relaxed);
     }

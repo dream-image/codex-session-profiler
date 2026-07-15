@@ -35,6 +35,19 @@ pub async fn write_otlp_config(
         .map_err(|_| OtlpConfigError::WorkerStopped)?
 }
 
+pub async fn matches_otlp_config(
+    config_path: Option<&Path>,
+    endpoint: &str,
+) -> Result<bool, OtlpConfigError> {
+    let config_path = config_path
+        .ok_or(OtlpConfigError::MissingPath)?
+        .to_path_buf();
+    let endpoint = endpoint.to_owned();
+    tokio::task::spawn_blocking(move || matches_otlp_config_sync(&config_path, &endpoint))
+        .await
+        .map_err(|_| OtlpConfigError::WorkerStopped)?
+}
+
 fn write_otlp_config_sync(config_path: &Path, endpoint: &str) -> Result<(), OtlpConfigError> {
     let target = resolve_target(config_path)?;
     let original = match fs::read_to_string(&target) {
@@ -67,6 +80,37 @@ fn write_otlp_config_sync(config_path: &Path, endpoint: &str) -> Result<(), Otlp
         return Ok(());
     }
     atomic_write(&target, updated.as_bytes())
+}
+
+fn matches_otlp_config_sync(
+    config_path: &Path,
+    expected_endpoint: &str,
+) -> Result<bool, OtlpConfigError> {
+    let target = resolve_target(config_path)?;
+    let content = match fs::read_to_string(&target) {
+        Ok(content) => content,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let document = content.parse::<DocumentMut>()?;
+    let Some(otel) = document.get("otel").and_then(Item::as_table_like) else {
+        return Ok(false);
+    };
+    if otel
+        .get("log_user_prompt")
+        .and_then(Item::as_bool)
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    let configured_endpoint = otel
+        .get("exporter")
+        .and_then(Item::as_table_like)
+        .and_then(|exporter| exporter.get("otlp-http"))
+        .and_then(Item::as_table_like)
+        .and_then(|otlp_http| otlp_http.get("endpoint"))
+        .and_then(Item::as_str);
+    Ok(configured_endpoint == Some(expected_endpoint))
 }
 
 fn resolve_target(config_path: &Path) -> Result<PathBuf, OtlpConfigError> {

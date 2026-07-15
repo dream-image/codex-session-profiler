@@ -150,6 +150,8 @@ async fn start_app_with(
             .await
             .context("unable to configure Codex OTLP exporter")?;
         otlp.set_enabled(true);
+    } else if let Err(error) = otlp.enable_if_codex_configured().await {
+        eprintln!("Unable to inspect Codex OTLP exporter configuration: {error}");
     }
     let state = ApiState::new(
         query.clone(),
