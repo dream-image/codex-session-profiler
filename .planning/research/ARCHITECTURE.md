@@ -141,7 +141,7 @@ OTLP 接收器只实现本项目需要的 `/v1/logs`，并执行以下顺序：
 | `attributes` | 经过 allowlist 的有限 metadata |
 | `precision` | `measured`、`derived`、`estimated`、`unknown` |
 
-优先使用上游 `event.timestamp`，没有时使用 OTLP record timestamp；`observed_at_ms` 只用于计算采集延迟，不能代替业务时间。
+优先使用上游 `event.timestamp`，没有时使用 OTLP record timestamp。`occurred_at_ms` 只表示业务事件时间，不能参与 rollout 采集延迟计算；rollout 延迟固定使用本机 `observed_at_ms → committed_at_ms`，历史事件年龄绝不能写入 `lag_ms`。OTLP 批次延迟使用独立接收口径。
 
 ### Initial Mapping
 

@@ -329,7 +329,7 @@ async fn ingest(
         event_v1.source_revision
     );
     let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, status, tool_kind) VALUES (?, ?, ?, 'codex_desktop', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO normalized_events (idempotency_key, record_id, schema_version, source_kind, event_kind, source_session_id, source_revision, occurred_at_ms, observed_at_ms, archived, explicit_title, safe_payload, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, status, tool_kind, duration_ms, time_to_first_token_ms) VALUES (?, ?, ?, 'codex_desktop', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&idempotency_key)
     .bind(record_id.0.to_string())
@@ -349,6 +349,13 @@ async fn ingest(
     .bind(event_v1.item_kind.as_deref())
     .bind(event_v1.status.as_deref())
     .bind(event_v1.tool_kind.as_deref())
+    .bind(event_v1.duration_ms.map(to_storage_u64).transpose()?)
+    .bind(
+        event_v1
+            .time_to_first_token_ms
+            .map(to_storage_u64)
+            .transpose()?,
+    )
     .execute(&mut *transaction)
     .await
     .map_err(store_database_error)?
@@ -920,19 +927,9 @@ async fn persist_source_health(
         .ok_or(StoreError::NumericOverflow)?;
     let counts = health.warning_deltas;
     let warning_count = to_storage_u64(counts.total())?;
-    let (lag_kind, lag_ms, lag_reason) = match health.event_at_ms {
-        Some(event_at_ms) if event_at_ms <= health.observed_at_ms => (
-            "reliable",
-            Some(to_storage_u64(
-                (health.observed_at_ms - event_at_ms) as u64,
-            )?),
-            None,
-        ),
-        Some(_) => ("unknown", None, Some("clock_anomaly")),
-        None => match health.lag {
-            Lag::Reliable { lag_ms } => ("reliable", Some(to_storage_u64(lag_ms)?), None),
-            Lag::Unknown { reason } => ("unknown", None, reason.map(|reason| reason.as_str())),
-        },
+    let (lag_kind, lag_ms, lag_reason) = match health.lag {
+        Lag::Reliable { lag_ms } => ("reliable", Some(to_storage_u64(lag_ms)?), None),
+        Lag::Unknown { reason } => ("unknown", None, reason.map(|reason| reason.as_str())),
     };
     let warning_kind = first_warning_kind(counts);
     sqlx::query(
@@ -1597,6 +1594,8 @@ mod tests {
             item_kind: None,
             status: None,
             tool_kind: None,
+            duration_ms: None,
+            time_to_first_token_ms: None,
         })
     }
 

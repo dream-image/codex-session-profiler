@@ -106,6 +106,8 @@ pub struct NormalizedEventV1 {
     pub item_kind: Option<String>,
     pub status: Option<String>,
     pub tool_kind: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub time_to_first_token_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -41,6 +41,8 @@ pub fn rollout_event(source_revision: u64) -> NormalizedEvent {
         item_kind: None,
         status: None,
         tool_kind: None,
+        duration_ms: None,
+        time_to_first_token_ms: None,
     })
 }
 

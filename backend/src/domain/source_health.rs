@@ -287,13 +287,7 @@ impl SourceHealthUpdate {
         let NormalizedEvent::V1(event) = event;
         let (lag, partial_reason, warning_deltas) = if event.occurred_at_ms <= event.observed_at_ms
         {
-            (
-                Lag::Reliable {
-                    lag_ms: (event.observed_at_ms - event.occurred_at_ms) as u64,
-                },
-                None,
-                WarningCounts::default(),
-            )
+            (Lag::Reliable { lag_ms: 0 }, None, WarningCounts::default())
         } else {
             (
                 Lag::Unknown {

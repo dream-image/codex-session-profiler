@@ -44,6 +44,8 @@ async fn otlp_late_match_is_idempotent() {
         item_kind: None,
         status: None,
         tool_kind: None,
+        duration_ms: None,
+        time_to_first_token_ms: None,
     });
     store.ingest(generation, event).await.unwrap();
 
@@ -135,5 +137,7 @@ fn observed_event(source_session_id: SourceSessionId) -> NormalizedEvent {
         item_kind: None,
         status: None,
         tool_kind: None,
+        duration_ms: None,
+        time_to_first_token_ms: None,
     })
 }

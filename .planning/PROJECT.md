@@ -50,6 +50,7 @@ Codex Desktop 当前没有直接展示 session 各阶段耗时的内置面板。
 | 自动划分五类阶段 | 首版无需用户维护规则 | — Pending |
 | Rust 后端 + React 前端 | 用户指定，兼顾本地采集能力与可视化开发效率 | — Pending |
 | 垂直 MVP + 稳定架构边界 | 每阶段可运行，同时避免后续需求推翻前序实现 | — Pending |
+| rollout 延迟不使用事件时间 | 历史事件年龄不是采集延迟；只计算本机观察到提交的耗时 | Implemented |
 
 ## Evolution
 

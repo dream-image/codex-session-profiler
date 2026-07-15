@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 pub const ANALYSIS_SCHEMA_VERSION: u16 = 1;
+const FALLBACK_MAX_ESTIMATED_GAP_MS: i64 = 120_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub enum StageKind {
@@ -59,6 +60,8 @@ pub struct RolloutAnalysisFact {
     pub item_id: Option<String>,
     pub item_kind: Option<String>,
     pub occurred_at_ms: i64,
+    pub duration_ms: Option<u64>,
+    pub time_to_first_token_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,12 +110,24 @@ struct Candidate {
     source: &'static str,
 }
 
+#[derive(Clone, Copy)]
+struct TurnWindow {
+    start_at_ms: i64,
+    end_at_ms: i64,
+    duration_ms: Option<u64>,
+    time_to_first_token_ms: Option<u64>,
+}
+
 pub fn build_analysis(
     rollout_facts: &[RolloutAnalysisFact],
     otlp_facts: &[OtlpAnalysisFact],
 ) -> AnalysisSnapshot {
-    let mut activity_windows = lifecycle_windows(rollout_facts);
-    let mut candidates = rollout_candidates(rollout_facts);
+    let turns = turn_windows(rollout_facts);
+    let mut activity_windows = turns
+        .iter()
+        .map(|turn| (turn.start_at_ms, turn.end_at_ms))
+        .collect::<Vec<_>>();
+    let mut candidates = rollout_candidates(rollout_facts, &turns);
     candidates.extend(otlp_candidates(otlp_facts));
     if activity_windows.is_empty() {
         if let Some((start, end)) = bounds(&candidates) {
@@ -174,7 +189,7 @@ pub fn build_analysis(
     }
 }
 
-fn lifecycle_windows(facts: &[RolloutAnalysisFact]) -> Vec<(i64, i64)> {
+fn turn_windows(facts: &[RolloutAnalysisFact]) -> Vec<TurnWindow> {
     let mut starts = HashMap::<String, i64>::new();
     let mut windows = Vec::new();
     for fact in facts {
@@ -188,10 +203,15 @@ fn lifecycle_windows(facts: &[RolloutAnalysisFact]) -> Vec<(i64, i64)> {
             && let Some(start) = starts.remove(&key)
             && start < fact.occurred_at_ms
         {
-            windows.push((start, fact.occurred_at_ms));
+            windows.push(TurnWindow {
+                start_at_ms: start,
+                end_at_ms: fact.occurred_at_ms,
+                duration_ms: fact.duration_ms,
+                time_to_first_token_ms: fact.time_to_first_token_ms,
+            });
         }
     }
-    windows.sort_unstable();
+    windows.sort_by_key(|window| (window.start_at_ms, window.end_at_ms));
     windows
 }
 
@@ -212,7 +232,7 @@ fn merge_windows(mut windows: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     merged
 }
 
-fn rollout_candidates(facts: &[RolloutAnalysisFact]) -> Vec<Candidate> {
+fn rollout_candidates(facts: &[RolloutAnalysisFact], turns: &[TurnWindow]) -> Vec<Candidate> {
     let mut starts = HashMap::<String, &RolloutAnalysisFact>::new();
     let mut candidates = Vec::new();
     for fact in facts {
@@ -235,7 +255,99 @@ fn rollout_candidates(facts: &[RolloutAnalysisFact]) -> Vec<Candidate> {
             });
         }
     }
+    for turn in turns {
+        if let Some(end_at_ms) = time_to_first_token_end(turn) {
+            candidates.push(Candidate {
+                stage: StageKind::ApiRequest,
+                start_at_ms: turn.start_at_ms,
+                end_at_ms,
+                evidence: EvidenceLevel::Derived,
+                source: "rollout",
+            });
+        }
+    }
+    candidates.extend(estimated_model_candidates(facts, turns));
     candidates
+}
+
+fn estimated_model_candidates(
+    facts: &[RolloutAnalysisFact],
+    turns: &[TurnWindow],
+) -> Vec<Candidate> {
+    let mut candidates = Vec::new();
+    for turn in turns {
+        let max_gap_ms = turn
+            .duration_ms
+            .and_then(|duration| i64::try_from(duration).ok())
+            .filter(|duration| *duration > 0)
+            .unwrap_or(FALLBACK_MAX_ESTIMATED_GAP_MS);
+        let mut boundary = time_to_first_token_end(turn).unwrap_or(turn.start_at_ms);
+        let mut previous_model_kind = None;
+        for fact in facts.iter().filter(|fact| {
+            fact.occurred_at_ms > turn.start_at_ms && fact.occurred_at_ms < turn.end_at_ms
+        }) {
+            let item_kind = fact.item_kind.as_deref();
+            if fact.event_kind == "item_completed" && item_kind == Some("tool_call") {
+                boundary = fact.occurred_at_ms;
+                previous_model_kind = None;
+                continue;
+            }
+            let stage = match (fact.event_kind.as_str(), item_kind) {
+                ("item_completed", Some("reasoning")) => Some(StageKind::Thinking),
+                ("item_completed", Some("assistant_message")) => Some(StageKind::Output),
+                ("item_started", Some("tool_call")) => {
+                    Some(if previous_model_kind == Some("reasoning") {
+                        StageKind::Output
+                    } else {
+                        StageKind::Thinking
+                    })
+                }
+                _ => None,
+            };
+            let Some(stage) = stage else {
+                continue;
+            };
+            push_estimated_candidate(
+                &mut candidates,
+                stage,
+                boundary,
+                fact.occurred_at_ms,
+                max_gap_ms,
+            );
+            boundary = fact.occurred_at_ms;
+            previous_model_kind = match item_kind {
+                Some("reasoning") => Some("reasoning"),
+                Some("assistant_message") => Some("assistant_message"),
+                _ => None,
+            };
+        }
+    }
+    candidates
+}
+
+fn time_to_first_token_end(turn: &TurnWindow) -> Option<i64> {
+    let duration_ms = i64::try_from(turn.time_to_first_token_ms?).ok()?;
+    let end_at_ms = turn.start_at_ms.checked_add(duration_ms)?;
+    (turn.start_at_ms < end_at_ms && end_at_ms <= turn.end_at_ms).then_some(end_at_ms)
+}
+
+fn push_estimated_candidate(
+    candidates: &mut Vec<Candidate>,
+    stage: StageKind,
+    start_at_ms: i64,
+    end_at_ms: i64,
+    max_gap_ms: i64,
+) {
+    if start_at_ms >= end_at_ms || end_at_ms - start_at_ms > max_gap_ms {
+        return;
+    }
+    candidates.push(Candidate {
+        stage,
+        start_at_ms,
+        end_at_ms,
+        evidence: EvidenceLevel::Estimated,
+        source: "rollout",
+    });
 }
 
 fn otlp_candidates(facts: &[OtlpAnalysisFact]) -> Vec<Candidate> {
@@ -443,6 +555,8 @@ mod tests {
             item_id: None,
             item_kind: None,
             occurred_at_ms,
+            duration_ms: None,
+            time_to_first_token_ms: None,
         }
     }
 }

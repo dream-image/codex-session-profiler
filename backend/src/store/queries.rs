@@ -199,7 +199,7 @@ impl CatalogQuery {
                 .await
                 .map_err(store_database_error)?;
         let rollout_rows = sqlx::query(
-            "SELECT event_kind, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, occurred_at_ms FROM normalized_events WHERE record_id = ? ORDER BY occurred_at_ms ASC, CAST(substr(source_revision, 4) AS INTEGER) ASC",
+            "SELECT event_kind, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, occurred_at_ms, duration_ms, time_to_first_token_ms FROM normalized_events WHERE record_id = ? ORDER BY occurred_at_ms ASC, CAST(substr(source_revision, 4) AS INTEGER) ASC",
         )
         .bind(record_id.0.to_string())
         .fetch_all(&mut *transaction)
@@ -220,6 +220,16 @@ impl CatalogQuery {
                     occurred_at_ms: row
                         .try_get("occurred_at_ms")
                         .map_err(store_database_error)?,
+                    duration_ms: row
+                        .try_get::<Option<i64>, _>("duration_ms")
+                        .map_err(store_database_error)?
+                        .map(from_storage_u64)
+                        .transpose()?,
+                    time_to_first_token_ms: row
+                        .try_get::<Option<i64>, _>("time_to_first_token_ms")
+                        .map_err(store_database_error)?
+                        .map(from_storage_u64)
+                        .transpose()?,
                 })
             })
             .collect::<StoreReply<Vec<_>>>()?;
@@ -635,6 +645,8 @@ mod tests {
             item_kind: None,
             status: None,
             tool_kind: None,
+            duration_ms: None,
+            time_to_first_token_ms: None,
         })
     }
 }

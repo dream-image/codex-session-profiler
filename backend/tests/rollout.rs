@@ -542,7 +542,7 @@ async fn source_health_snapshot() {
     let snapshot = query.catalog_snapshot().await.unwrap();
     assert_eq!(snapshot.revision, ack.revision);
     assert_eq!(snapshot.rollout.status, HealthStatus::Active);
-    assert_eq!(snapshot.rollout.lag, Lag::Reliable { lag_ms: 100 });
+    assert_eq!(snapshot.rollout.lag, Lag::Reliable { lag_ms: 0 });
     assert_eq!(snapshot.sessions[0].health, snapshot.rollout);
     let replayed =
         backend::projection::session_catalog::replay_session_catalog(&mut connection, ack.revision)

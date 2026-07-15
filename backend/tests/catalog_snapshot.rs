@@ -444,5 +444,7 @@ fn observed_event(source_id: &str, source_revision: u64, title: &str) -> Normali
         item_kind: None,
         status: None,
         tool_kind: None,
+        duration_ms: None,
+        time_to_first_token_ms: None,
     })
 }

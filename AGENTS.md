@@ -1,3 +1,9 @@
+## Domain Invariants
+
+- rollout 的 `occurred_at_ms` 只表示业务事件时间，禁止用 `observed_at_ms - occurred_at_ms` 计算采集延迟。
+- rollout 采集延迟只表示本机观察到事件至本地提交的耗时；历史事件年龄不得写入或展示为 `lag_ms`。
+- OTLP 批次延迟使用独立接收口径，不与 rollout 延迟混算。
+
 <!-- GSD:project-start source:PROJECT.md -->
 
 ## Project

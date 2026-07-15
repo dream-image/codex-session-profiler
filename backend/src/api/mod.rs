@@ -243,6 +243,8 @@ mod tests {
             item_kind: None,
             status: None,
             tool_kind: None,
+            duration_ms: None,
+            time_to_first_token_ms: None,
         })
     }
 }

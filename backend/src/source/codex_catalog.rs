@@ -474,6 +474,9 @@ struct RawLifecyclePayload {
     turn_id: Option<String>,
     status: Option<String>,
     name: Option<String>,
+    role: Option<String>,
+    duration_ms: Option<u64>,
+    time_to_first_token_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -721,6 +724,8 @@ pub(crate) fn parse_session_meta_line(
         item_kind: None,
         status: None,
         tool_kind: None,
+        duration_ms: None,
+        time_to_first_token_ms: None,
     }))
 }
 
@@ -757,6 +762,8 @@ pub(crate) fn parse_rollout_line(
                     item_kind: None,
                     status: Some("started"),
                     tool_kind: None,
+                    duration_ms: None,
+                    time_to_first_token_ms: None,
                 },
             ))
         }
@@ -776,6 +783,54 @@ pub(crate) fn parse_rollout_line(
                     item_kind: None,
                     status: Some(payload.status.as_deref().unwrap_or("completed")),
                     tool_kind: None,
+                    duration_ms: payload.duration_ms,
+                    time_to_first_token_ms: payload.time_to_first_token_ms,
+                },
+            ))
+        }
+        (RawEventKind::ResponseItem, "reasoning") => {
+            let item_id = payload
+                .id
+                .as_deref()
+                .and_then(|value| safe_label(Some(value)))
+                .unwrap_or_else(|| format!("line_{}", logical_line_ordinal.max(1)));
+            Some(lifecycle_event(
+                EventKind::ItemCompleted,
+                source_session_id,
+                source_revision,
+                occurred_at_ms,
+                archived,
+                titles,
+                LifecycleMetadata {
+                    lifecycle_id: Some(item_id.clone()),
+                    turn_id: None,
+                    item_id: Some(item_id),
+                    item_kind: Some("reasoning"),
+                    status: Some("completed"),
+                    tool_kind: None,
+                    duration_ms: None,
+                    time_to_first_token_ms: None,
+                },
+            ))
+        }
+        (RawEventKind::ResponseItem, "message") if payload.role.as_deref() == Some("assistant") => {
+            let item_id = format!("line_{}", logical_line_ordinal.max(1));
+            Some(lifecycle_event(
+                EventKind::ItemCompleted,
+                source_session_id,
+                source_revision,
+                occurred_at_ms,
+                archived,
+                titles,
+                LifecycleMetadata {
+                    lifecycle_id: Some(item_id.clone()),
+                    turn_id: None,
+                    item_id: Some(item_id),
+                    item_kind: Some("assistant_message"),
+                    status: Some("completed"),
+                    tool_kind: None,
+                    duration_ms: None,
+                    time_to_first_token_ms: None,
                 },
             ))
         }
@@ -795,6 +850,8 @@ pub(crate) fn parse_rollout_line(
                     item_kind: Some("tool_call"),
                     status: Some("started"),
                     tool_kind: payload.name.as_deref(),
+                    duration_ms: None,
+                    time_to_first_token_ms: None,
                 },
             ))
         }
@@ -814,6 +871,8 @@ pub(crate) fn parse_rollout_line(
                     item_kind: Some("tool_call"),
                     status: Some(payload.status.as_deref().unwrap_or("completed")),
                     tool_kind: None,
+                    duration_ms: None,
+                    time_to_first_token_ms: None,
                 },
             ))
         }
@@ -828,6 +887,8 @@ struct LifecycleMetadata<'a> {
     item_kind: Option<&'a str>,
     status: Option<&'a str>,
     tool_kind: Option<&'a str>,
+    duration_ms: Option<u64>,
+    time_to_first_token_ms: Option<u64>,
 }
 
 fn lifecycle_event(
@@ -855,6 +916,8 @@ fn lifecycle_event(
         item_kind: metadata.item_kind.map(str::to_owned),
         status: metadata.status.and_then(|value| safe_label(Some(value))),
         tool_kind: metadata.tool_kind.and_then(|value| safe_label(Some(value))),
+        duration_ms: metadata.duration_ms,
+        time_to_first_token_ms: metadata.time_to_first_token_ms,
     })
 }
 
