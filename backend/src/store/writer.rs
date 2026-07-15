@@ -402,7 +402,7 @@ async fn ingest_otlp(
             return Err(StoreError::InvalidScanState);
         }
         if let Some(source_session_id) = item.source_session_id
-            && is_ignored(&mut transaction, source_session_id).await
+            && is_ignored(&mut transaction, source_session_id).await?
         {
             continue;
         }
@@ -559,15 +559,15 @@ async fn refresh_otlp_matches(
 async fn is_ignored(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     source_session_id: crate::domain::normalized_event::SourceSessionId,
-) -> bool {
+) -> StoreReply<bool> {
     sqlx::query_scalar::<_, i64>(
         "SELECT EXISTS(SELECT 1 FROM ignored_sessions WHERE source_session_id = ?)",
     )
     .bind(source_session_id)
     .fetch_one(&mut **transaction)
     .await
-    .unwrap_or(0)
-        != 0
+    .map(|value| value != 0)
+    .map_err(store_database_error)
 }
 
 fn valid_otlp_evidence(item: &OtlpEvidence) -> bool {
@@ -579,14 +579,13 @@ fn valid_otlp_evidence(item: &OtlpEvidence) -> bool {
         && item.call_id.as_deref().is_none_or(is_otlp_token)
         && item.tool_kind.as_deref().is_none_or(is_otlp_token)
         && item.status.as_deref().is_none_or(is_otlp_token)
+        && (item.source_session_id.is_some()
+            || item.turn_id.is_some()
+            || item.item_id.is_some()
+            || item.call_id.is_some())
         && matches!(
             item.event_name.as_str(),
-            "codex.api_request"
-                | "codex.tool_result"
-                | "codex.tool_call"
-                | "codex.turn"
-                | "codex.stream"
-                | "codex.reasoning"
+            "codex.api_request" | "codex.sse_event" | "codex.tool_result"
         )
 }
 

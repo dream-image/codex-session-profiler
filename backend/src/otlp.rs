@@ -259,38 +259,39 @@ fn normalize_record(resource_attributes: &[KeyValue], record: LogRecord) -> Opti
     let turn_id = string_attribute(
         resource_attributes,
         &record.attributes,
-        &["codex.turn.id", "turn.id", "turnId"],
+        &["codex.turn.id", "turn.id"],
     );
     let item_id = string_attribute(
         resource_attributes,
         &record.attributes,
-        &["codex.item.id", "item.id", "itemId"],
+        &["codex.item.id", "item.id"],
     );
     let call_id = string_attribute(
         resource_attributes,
         &record.attributes,
-        &["codex.call.id", "call.id", "callId"],
+        &["call_id", "codex.call_id"],
     );
     let tool_kind = string_attribute(
         resource_attributes,
         &record.attributes,
-        &["codex.tool.kind", "tool.kind", "codex.tool_kind"],
+        &["tool_name", "codex.tool_name"],
     );
-    let status = string_attribute(
-        resource_attributes,
-        &record.attributes,
-        &["codex.status", "status"],
-    );
-    let duration_ms = numeric_attribute(
-        resource_attributes,
-        &record.attributes,
-        &[
-            "codex.duration_ms",
-            "duration_ms",
-            "codex.durationMs",
-            "durationMs",
-        ],
-    );
+    let status =
+        string_attribute(resource_attributes, &record.attributes, &["status"]).or_else(|| {
+            boolean_attribute(resource_attributes, &record.attributes, &["success"]).map(
+                |success| {
+                    if success {
+                        "success".to_owned()
+                    } else {
+                        "failure".to_owned()
+                    }
+                },
+            )
+        });
+    let duration_ms = numeric_attribute(resource_attributes, &record.attributes, &["duration_ms"]);
+    if source_session_id.is_none() && turn_id.is_none() && item_id.is_none() && call_id.is_none() {
+        return None;
+    }
     let fingerprint = fingerprint(
         &record,
         &event_name,
@@ -371,15 +372,31 @@ fn find_number(attributes: &[KeyValue], key: &str) -> Option<u64> {
     }
 }
 
+fn boolean_attribute(
+    resource_attributes: &[KeyValue],
+    record_attributes: &[KeyValue],
+    keys: &[&str],
+) -> Option<bool> {
+    keys.iter().find_map(|key| {
+        find_bool(record_attributes, key).or_else(|| find_bool(resource_attributes, key))
+    })
+}
+
+fn find_bool(attributes: &[KeyValue], key: &str) -> Option<bool> {
+    attributes
+        .iter()
+        .find(|attribute| attribute.key == key)
+        .and_then(|attribute| attribute.value.as_ref())
+        .and_then(|value| match value.value.as_ref()? {
+            any_value::Value::BoolValue(value) => Some(*value),
+            _ => None,
+        })
+}
+
 fn is_allowed_event_name(value: &str) -> bool {
     matches!(
         value,
-        "codex.api_request"
-            | "codex.tool_result"
-            | "codex.tool_call"
-            | "codex.turn"
-            | "codex.stream"
-            | "codex.reasoning"
+        "codex.api_request" | "codex.sse_event" | "codex.tool_result"
     )
 }
 
@@ -430,7 +447,7 @@ mod tests {
             resource_logs: vec![ResourceLogs {
                 resource: Some(Resource {
                     attributes: vec![string_attribute_for(
-                        "codex.session.id",
+                        "conversation.id",
                         "11111111-2222-4333-8444-555555555555",
                     )],
                     dropped_attributes_count: 0,
@@ -438,22 +455,42 @@ mod tests {
                 }),
                 scope_logs: vec![ScopeLogs {
                     scope: None,
-                    log_records: vec![LogRecord {
-                        time_unix_nano: 1_720_958_400_000_000_000,
-                        observed_time_unix_nano: 1_720_958_400_010_000_000,
-                        event_name: "codex.api_request".to_owned(),
-                        body: Some(AnyValue {
-                            value: Some(any_value::Value::StringValue(
-                                "PROMPT_CANARY_DO_NOT_PERSIST".to_owned(),
-                            )),
-                        }),
-                        attributes: vec![
-                            string_attribute_for("codex.turn.id", "turn-1"),
-                            int_attribute_for("codex.duration_ms", 42),
-                            string_attribute_for("status", "ok"),
-                        ],
-                        ..LogRecord::default()
-                    }],
+                    log_records: vec![
+                        LogRecord {
+                            time_unix_nano: 1_720_958_400_000_000_000,
+                            observed_time_unix_nano: 1_720_958_400_010_000_000,
+                            body: Some(AnyValue {
+                                value: Some(any_value::Value::StringValue(
+                                    "PROMPT_CANARY_DO_NOT_PERSIST".to_owned(),
+                                )),
+                            }),
+                            attributes: vec![
+                                string_attribute_for("event.name", "codex.api_request"),
+                                string_attribute_for("turn.id", "turn-1"),
+                                int_attribute_for("duration_ms", 42),
+                                bool_attribute_for("success", true),
+                            ],
+                            ..LogRecord::default()
+                        },
+                        LogRecord {
+                            time_unix_nano: 1_720_958_401_000_000_000,
+                            observed_time_unix_nano: 1_720_958_401_010_000_000,
+                            event_name: "codex.tool_result".to_owned(),
+                            attributes: vec![
+                                string_attribute_for("call_id", "call-1"),
+                                string_attribute_for("tool_name", "exec_command"),
+                                int_attribute_for("duration_ms", 84),
+                                bool_attribute_for("success", false),
+                            ],
+                            ..LogRecord::default()
+                        },
+                        LogRecord {
+                            time_unix_nano: 1_720_958_402_000_000_000,
+                            observed_time_unix_nano: 1_720_958_402_010_000_000,
+                            event_name: "codex.sse_event".to_owned(),
+                            ..LogRecord::default()
+                        },
+                    ],
                     schema_url: String::new(),
                 }],
                 schema_url: String::new(),
@@ -462,8 +499,13 @@ mod tests {
         let mut payload = Vec::new();
         request.encode(&mut payload).unwrap();
         let evidence = decode_payload("application/x-protobuf", &payload).unwrap();
-        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence.len(), 3);
         assert_eq!(evidence[0].duration_ms, Some(42));
+        assert_eq!(evidence[0].status.as_deref(), Some("success"));
+        assert_eq!(evidence[1].tool_kind.as_deref(), Some("exec_command"));
+        assert_eq!(evidence[1].status.as_deref(), Some("failure"));
+        assert_eq!(evidence[2].event_name, "codex.sse_event");
+        assert_eq!(evidence[2].duration_ms, None);
         assert!(!format!("{:?}", evidence).contains("PROMPT_CANARY_DO_NOT_PERSIST"));
     }
 
@@ -491,6 +533,16 @@ mod tests {
             key: key.to_owned(),
             value: Some(AnyValue {
                 value: Some(any_value::Value::IntValue(value)),
+            }),
+            key_strindex: 0,
+        }
+    }
+
+    fn bool_attribute_for(key: &str, value: bool) -> KeyValue {
+        KeyValue {
+            key: key.to_owned(),
+            value: Some(AnyValue {
+                value: Some(any_value::Value::BoolValue(value)),
             }),
             key_strindex: 0,
         }
