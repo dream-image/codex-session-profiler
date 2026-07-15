@@ -356,12 +356,11 @@ fn otlp_candidates(facts: &[OtlpAnalysisFact]) -> Vec<Candidate> {
         .filter_map(|fact| {
             let duration_ms = fact.duration_ms?;
             let stage = stage_for_otlp(&fact.event_name)?;
-            let end_at_ms = fact
-                .occurred_at_ms
-                .checked_add(i64::try_from(duration_ms).ok()?)?;
-            (fact.occurred_at_ms < end_at_ms).then_some(Candidate {
+            let end_at_ms = fact.occurred_at_ms;
+            let start_at_ms = end_at_ms.checked_sub(i64::try_from(duration_ms).ok()?)?;
+            (start_at_ms < end_at_ms).then_some(Candidate {
                 stage,
-                start_at_ms: fact.occurred_at_ms,
+                start_at_ms,
                 end_at_ms,
                 evidence: EvidenceLevel::Exact,
                 source: "otlp",
@@ -385,7 +384,7 @@ fn stage_for_item(item_kind: Option<&str>) -> StageKind {
 
 fn stage_for_otlp(event_name: &str) -> Option<StageKind> {
     match event_name {
-        "codex.api_request" => Some(StageKind::ApiRequest),
+        "codex.api_request" | "codex.websocket_request" => Some(StageKind::ApiRequest),
         "codex.tool_result" => Some(StageKind::ToolCall),
         _ => None,
     }
@@ -498,13 +497,13 @@ mod tests {
                     event_name: "codex.api_request".to_owned(),
                     tool_kind: None,
                     duration_ms: Some(80),
-                    occurred_at_ms: 100,
+                    occurred_at_ms: 180,
                 },
                 OtlpAnalysisFact {
                     event_name: "codex.tool_result".to_owned(),
                     tool_kind: Some("shell".to_owned()),
                     duration_ms: Some(40),
-                    occurred_at_ms: 140,
+                    occurred_at_ms: 180,
                 },
             ],
         );
