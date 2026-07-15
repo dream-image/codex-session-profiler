@@ -2,7 +2,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::http::header::{CONTENT_TYPE, HeaderName};
+use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use uuid::Uuid;
@@ -17,8 +17,6 @@ use super::dto::{
     AnalysisSnapshotDto, CatalogSnapshotDto, ClearSessionsConflictResponse, ClearSessionsRequest,
     ClearSessionsResponse, EmptyMutationRequest, OtlpEvidenceDto, OtlpStatusDto, OtlpToggleRequest,
 };
-
-const OTLP_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-codex-profiler-token");
 
 pub async fn get_catalog(
     State(state): State<ApiState>,
@@ -87,12 +85,6 @@ pub async fn ingest_otlp(
 ) -> Result<StatusCode, ApiError> {
     if !state.otlp.enabled() {
         return Err(ApiError::NotFound);
-    }
-    let token = headers
-        .get(&OTLP_TOKEN_HEADER)
-        .and_then(|value| value.to_str().ok());
-    if token != Some(state.security.mutation_token()) {
-        return Err(ApiError::Forbidden);
     }
     let content_type = headers
         .get(CONTENT_TYPE)
