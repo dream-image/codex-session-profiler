@@ -4,6 +4,10 @@ Codex Session Profiler 是面向 macOS Codex Desktop 的本地性能分析工具
 
 核心目标是：让用户准确看出一个 Codex Session 的时间花在了哪些阶段。
 
+## 预览
+
+![Codex Session Profiler 界面预览](assets/preview.png)
+
 ## 功能
 
 - 读取 `$CODEX_HOME/sessions` 中的活跃 rollout JSONL，以及 `archived_sessions` 中的 JSONL 和 `.jsonl.zst` 归档。
