@@ -368,7 +368,8 @@ try {
   assert.equal(controller.getState().snapshot?.serverInstanceId, "instance-b")
   assert.equal(controller.getState().snapshot?.revision, 2)
   assert.equal(controller.getState().snapshot?.scan.state, "complete")
-  assert.equal(scheduler.activeTasks().length, 0)
+  assert.equal(scheduler.activeTasks().length, 1)
+  assert.equal(scheduler.activeTasks()[0].delayMs, 500)
   assert.equal(maximumActiveRequests, 1)
 
   await client.deleteSession(session.recordId)
