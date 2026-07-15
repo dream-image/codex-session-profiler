@@ -10,7 +10,7 @@ use tokio::task::spawn_blocking;
 
 use crate::domain::normalized_event::SourceSessionId;
 use crate::privacy::SafeTitle;
-use crate::source::codex_catalog::parse_session_meta_line;
+use crate::source::codex_catalog::parse_rollout_line;
 use crate::source::file_cursor::{FileIdentity, StoredCursor, inspect_file, resume_position};
 use crate::source::rollout_contract::{
     RolloutBatch, RolloutContractError, RolloutCursor, RolloutEventSource,
@@ -23,6 +23,8 @@ pub struct JsonlRolloutTailer {
     archived: bool,
     titles: HashMap<SourceSessionId, SafeTitle>,
     database_path: PathBuf,
+    last_cursor: Option<RolloutCursor>,
+    complete: bool,
 }
 
 impl JsonlRolloutTailer {
@@ -37,6 +39,8 @@ impl JsonlRolloutTailer {
             archived,
             titles,
             database_path: database_path.into(),
+            last_cursor: None,
+            complete: false,
         }
     }
 }
@@ -45,8 +49,10 @@ impl JsonlRolloutTailer {
 impl RolloutEventSource for JsonlRolloutTailer {
     async fn next_batch(&mut self) -> Result<Option<RolloutBatch>, RolloutContractError> {
         let identity = inspect_file(&self.path).map_err(|_| RolloutContractError::Source)?;
-        let stored = load_cursor(&self.database_path, source_session_id(&self.path)).await?;
-        let (byte_offset, logical_line_ordinal) = resume_position(stored.as_ref(), &identity);
+        let source_id = source_session_id(&self.path);
+        let stored = load_cursor(&self.database_path, source_id).await?;
+        let (byte_offset, logical_line_ordinal) =
+            resume_position(stored.as_ref(), &identity, self.archived);
         let path = self.path.clone();
         let archived = self.archived;
         let titles = self.titles.clone();
@@ -55,6 +61,7 @@ impl RolloutEventSource for JsonlRolloutTailer {
                 &path,
                 archived,
                 &titles,
+                source_id,
                 identity,
                 byte_offset,
                 logical_line_ordinal,
@@ -63,11 +70,20 @@ impl RolloutEventSource for JsonlRolloutTailer {
         .await
         .map_err(|_| RolloutContractError::Source)?
         .map_err(|_| RolloutContractError::Source)?;
-        Ok(result)
+        self.last_cursor = Some(result.cursor.clone());
+        self.complete = result.complete;
+        Ok(result.batch)
+    }
+
+    fn completion_cursor(&self) -> Option<(SourceSessionId, RolloutCursor)> {
+        if !self.complete {
+            return None;
+        }
+        source_session_id(&self.path).zip(self.last_cursor.clone())
     }
 }
 
-async fn load_cursor(
+pub(crate) async fn load_cursor(
     database_path: &Path,
     source_session_id: Option<SourceSessionId>,
 ) -> Result<Option<StoredCursor>, RolloutContractError> {
@@ -82,21 +98,37 @@ async fn load_cursor(
     )
     .await
     .map_err(|_| RolloutContractError::Source)?;
-    let row: Option<(String, i64, i64)> = sqlx::query_as(
-        "SELECT physical_identity, byte_offset, logical_line_ordinal FROM rollout_cursors WHERE source_session_id = ?",
+    let row: Option<(String, i64, i64, i64, i64, bool, bool)> = sqlx::query_as(
+        "SELECT physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, complete FROM rollout_cursors WHERE source_session_id = ?",
     )
     .bind(source_session_id)
     .fetch_optional(&mut connection)
     .await
     .map_err(|_| RolloutContractError::Source)?;
-    row.map(|(physical_identity, byte_offset, logical_line_ordinal)| {
-        Ok(StoredCursor {
+    row.map(
+        |(
             physical_identity,
-            byte_offset: u64::try_from(byte_offset).map_err(|_| RolloutContractError::Source)?,
-            logical_line_ordinal: u64::try_from(logical_line_ordinal)
-                .map_err(|_| RolloutContractError::Source)?,
-        })
-    })
+            byte_offset,
+            logical_line_ordinal,
+            file_size,
+            file_mtime_ms,
+            archived,
+            complete,
+        )| {
+            Ok(StoredCursor {
+                physical_identity,
+                byte_offset: u64::try_from(byte_offset)
+                    .map_err(|_| RolloutContractError::Source)?,
+                logical_line_ordinal: u64::try_from(logical_line_ordinal)
+                    .map_err(|_| RolloutContractError::Source)?,
+                file_size: u64::try_from(file_size).map_err(|_| RolloutContractError::Source)?,
+                file_mtime_ms: u64::try_from(file_mtime_ms)
+                    .map_err(|_| RolloutContractError::Source)?,
+                archived,
+                complete,
+            })
+        },
+    )
     .transpose()
 }
 
@@ -104,10 +136,11 @@ fn tail_one(
     path: &Path,
     archived: bool,
     titles: &HashMap<SourceSessionId, SafeTitle>,
+    source_session_id: Option<SourceSessionId>,
     identity: FileIdentity,
     byte_offset: u64,
     logical_line_ordinal: u64,
-) -> io::Result<Option<RolloutBatch>> {
+) -> io::Result<TailRead> {
     let file = File::open(path)?;
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::Start(byte_offset))?;
@@ -116,8 +149,29 @@ fn tail_one(
     let mut line = Vec::new();
 
     loop {
+        let line_offset = offset;
+        let line_ordinal = ordinal;
         match read_complete_line(&mut reader, &mut line)? {
-            ReadLine::Eof | ReadLine::Partial => return Ok(None),
+            ReadLine::Eof => {
+                return Ok(TailRead {
+                    batch: None,
+                    cursor: make_cursor(identity.clone(), offset, ordinal, archived, true),
+                    complete: true,
+                });
+            }
+            ReadLine::Partial => {
+                return Ok(TailRead {
+                    batch: None,
+                    cursor: make_cursor(
+                        identity.clone(),
+                        line_offset,
+                        line_ordinal,
+                        archived,
+                        false,
+                    ),
+                    complete: false,
+                });
+            }
             ReadLine::Oversized(consumed) => {
                 offset = offset.saturating_add(consumed);
                 ordinal = ordinal.saturating_add(1);
@@ -125,21 +179,45 @@ fn tail_one(
             ReadLine::Complete(bytes, consumed) => {
                 offset = offset.saturating_add(consumed);
                 ordinal = ordinal.saturating_add(1);
-                if let Some(event) = parse_session_meta_line(&bytes, titles, archived, ordinal) {
-                    let cursor = RolloutCursor::with_file_state(
-                        offset,
-                        ordinal,
-                        identity.key.clone(),
-                        identity.key.clone(),
-                        identity.size,
-                        identity.modified_at_ms,
-                        archived,
-                    );
-                    return Ok(Some(RolloutBatch::new(vec![event], cursor)));
+                if let Some(event) =
+                    parse_rollout_line(&bytes, source_session_id, titles, archived, ordinal)
+                {
+                    let cursor = make_cursor(identity.clone(), offset, ordinal, archived, false);
+                    return Ok(TailRead {
+                        batch: Some(RolloutBatch::new(vec![event], cursor.clone())),
+                        cursor,
+                        complete: false,
+                    });
                 }
             }
         }
     }
+}
+
+struct TailRead {
+    batch: Option<RolloutBatch>,
+    cursor: RolloutCursor,
+    complete: bool,
+}
+
+fn make_cursor(
+    identity: FileIdentity,
+    byte_offset: u64,
+    logical_line_ordinal: u64,
+    archived: bool,
+    complete: bool,
+) -> RolloutCursor {
+    let mut cursor = RolloutCursor::with_file_state(
+        byte_offset,
+        logical_line_ordinal,
+        identity.key.clone(),
+        identity.key,
+        identity.size,
+        identity.modified_at_ms,
+        archived,
+    );
+    cursor.complete = complete;
+    cursor
 }
 
 enum ReadLine {

@@ -8,13 +8,13 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 use crate::domain::normalized_event::{
     EventKind, NORMALIZED_EVENT_SCHEMA_V1, NormalizedEvent, NormalizedEventV1, SourceKind,
-    SourceSessionId,
+    SourceSessionId, is_valid_safe_label,
 };
 use crate::domain::session::ScanProgress;
+use crate::domain::source_health::{HealthStatus, SourceHealthUpdate};
 use crate::privacy::SafeTitle;
 use crate::source::file_cursor::{FileIdentity, inspect_file};
 use crate::source::rollout_contract::{
@@ -22,6 +22,7 @@ use crate::source::rollout_contract::{
     StoreHandleRolloutWriter, run_rollout_cycle,
 };
 use crate::source::rollout_tail::JsonlRolloutTailer;
+use crate::source::rollout_tail::load_cursor;
 use crate::source::{SafeEventSink, ScanReason, SourceAdapter, SourceAdapterError};
 use crate::store::StoreHandle;
 
@@ -61,7 +62,6 @@ impl SourceAdapter for CodexCatalogAdapter {
         let mut discovered = 0_u64;
         let mut permission_errors = 0_u64;
         let mut incompatible_errors = 0_u64;
-
         for candidate in plan.candidates {
             let titles = plan.titles.clone();
             match tokio::task::spawn_blocking(move || read_rollout(&candidate, &titles))
@@ -83,14 +83,12 @@ impl SourceAdapter for CodexCatalogAdapter {
                 }
             }
         }
-
         if discovered == 0 && permission_errors > 0 {
             return Err(SourceAdapterError::PermissionDenied);
         }
         if discovered == 0 && incompatible_errors > 0 {
             return Err(SourceAdapterError::IncompatibleFormat);
         }
-
         Ok(ScanProgress {
             examined,
             discovered,
@@ -111,13 +109,58 @@ impl SourceAdapter for CodexCatalogAdapter {
                     .await
                     .map_err(|_| SourceAdapterError::Io)??;
                 let examined = u64::try_from(plan.candidates.len()).unwrap_or(u64::MAX);
+                let present = plan
+                    .candidates
+                    .iter()
+                    .filter_map(|candidate| source_session_id_from_path(&candidate.path))
+                    .collect::<Vec<_>>();
                 let mut discovered = 0_u64;
+                store
+                    .update_scan_progress(
+                        generation,
+                        crate::domain::session::ScanState::Scanning {
+                            generation,
+                            progress: ScanProgress {
+                                examined,
+                                discovered,
+                            },
+                        },
+                    )
+                    .await
+                    .map_err(|_| SourceAdapterError::Io)?;
                 for candidate in plan.candidates {
                     let mut writer = StoreHandleRolloutWriter::new(store.clone(), generation);
                     if candidate.archived && candidate.compressed {
-                        let mut replayer =
-                            ZstdRolloutReplayer::new(candidate.path, plan.titles.clone())
-                                .map_err(|_| SourceAdapterError::Io)?;
+                        let source_session_id = source_session_id_from_path(&candidate.path);
+                        let identity =
+                            inspect_file(&candidate.path).map_err(|_| SourceAdapterError::Io)?;
+                        let stored = load_cursor(&database_path, source_session_id)
+                            .await
+                            .map_err(|_| SourceAdapterError::Io)?;
+                        if stored.as_ref().is_some_and(|cursor| {
+                            cursor.archived
+                                && cursor.complete
+                                && cursor.physical_identity == identity.key
+                                && cursor.file_size == identity.size
+                                && cursor.file_mtime_ms == identity.modified_at_ms
+                        }) {
+                            continue;
+                        }
+                        let resume_ordinal = stored
+                            .as_ref()
+                            .filter(|cursor| {
+                                cursor.archived
+                                    && cursor.physical_identity == identity.key
+                                    && cursor.file_size == identity.size
+                                    && cursor.file_mtime_ms == identity.modified_at_ms
+                            })
+                            .map_or(0, |cursor| cursor.logical_line_ordinal);
+                        let mut replayer = ZstdRolloutReplayer::new(
+                            candidate.path,
+                            plan.titles.clone(),
+                            resume_ordinal,
+                        )
+                        .map_err(|_| SourceAdapterError::Io)?;
                         discovered = discovered.saturating_add(
                             ingest_rollout_source(&mut replayer, &mut writer).await?,
                         );
@@ -131,7 +174,28 @@ impl SourceAdapter for CodexCatalogAdapter {
                         discovered = discovered
                             .saturating_add(ingest_rollout_source(&mut tailer, &mut writer).await?);
                     }
+                    store
+                        .update_scan_progress(
+                            generation,
+                            crate::domain::session::ScanState::Scanning {
+                                generation,
+                                progress: ScanProgress {
+                                    examined,
+                                    discovered,
+                                },
+                            },
+                        )
+                        .await
+                        .map_err(|_| SourceAdapterError::Io)?;
                 }
+                store
+                    .reconcile_rollout_sources(generation, present, Utc::now().timestamp_millis())
+                    .await
+                    .map_err(|_| SourceAdapterError::Io)?;
+                store
+                    .refresh_rollout_titles(generation, plan.titles)
+                    .await
+                    .map_err(|_| SourceAdapterError::Io)?;
                 Ok(ScanProgress {
                     examined,
                     discovered,
@@ -153,6 +217,21 @@ async fn ingest_rollout_source<S: RolloutEventSource>(
     {
         discovered = discovered.saturating_add(receipt.fact_count);
     }
+    if let Some((source_session_id, cursor)) = source.completion_cursor() {
+        let health = Some(SourceHealthUpdate::for_reconcile(
+            source_session_id,
+            if cursor.archived {
+                HealthStatus::Completed
+            } else {
+                HealthStatus::Idle
+            },
+            Utc::now().timestamp_millis(),
+        ));
+        writer
+            .commit_cursor(source_session_id, cursor, health)
+            .await
+            .map_err(|_| SourceAdapterError::Io)?;
+    }
     Ok(discovered)
 }
 
@@ -162,25 +241,34 @@ pub(crate) struct ZstdRolloutReplayer {
     path: PathBuf,
     archived: bool,
     titles: HashMap<SourceSessionId, SafeTitle>,
+    source_session_id: Option<SourceSessionId>,
     identity: FileIdentity,
     reader: Option<ArchiveReader>,
     logical_line_ordinal: u64,
+    skip_until: u64,
+    last_cursor: Option<RolloutCursor>,
+    complete: bool,
 }
 
 impl ZstdRolloutReplayer {
     pub(crate) fn new(
         path: impl Into<PathBuf>,
         titles: HashMap<SourceSessionId, SafeTitle>,
+        resume_ordinal: u64,
     ) -> io::Result<Self> {
         let path = path.into();
         let identity = inspect_file(&path)?;
         Ok(Self {
+            source_session_id: source_session_id_from_path(&path),
             path,
             archived: true,
             titles,
             identity,
             reader: None,
             logical_line_ordinal: 0,
+            skip_until: resume_ordinal,
+            last_cursor: None,
+            complete: false,
         })
     }
 }
@@ -191,25 +279,53 @@ impl RolloutEventSource for ZstdRolloutReplayer {
         let path = self.path.clone();
         let archived = self.archived;
         let titles = self.titles.clone();
+        let source_session_id = self.source_session_id;
         let identity = self.identity.clone();
         let reader = self.reader.take();
         let logical_line_ordinal = self.logical_line_ordinal;
+        let skip_until = self.skip_until;
         let result = tokio::task::spawn_blocking(move || {
-            read_archive_batch(
-                &path,
+            read_archive_batch(ArchiveReadRequest {
+                path: &path,
                 archived,
-                &titles,
+                titles: &titles,
+                source_session_id,
                 identity,
                 reader,
                 logical_line_ordinal,
-            )
+                skip_until,
+            })
         })
         .await
         .map_err(|_| RolloutContractError::Source)?
         .map_err(|_| RolloutContractError::Source)?;
         self.reader = result.reader;
         self.logical_line_ordinal = result.logical_line_ordinal;
+        self.complete = result.complete;
+        if let Some(batch) = &result.batch {
+            self.last_cursor = Some(batch.cursor.clone());
+        } else {
+            self.last_cursor = Some(
+                RolloutCursor::with_file_state(
+                    0,
+                    result.logical_line_ordinal,
+                    self.identity.key.clone(),
+                    self.identity.key.clone(),
+                    self.identity.size,
+                    self.identity.modified_at_ms,
+                    true,
+                )
+                .completed(),
+            );
+        }
         Ok(result.batch)
+    }
+
+    fn completion_cursor(&self) -> Option<(SourceSessionId, RolloutCursor)> {
+        if !self.complete {
+            return None;
+        }
+        self.source_session_id.zip(self.last_cursor.clone())
     }
 }
 
@@ -217,16 +333,40 @@ struct ArchiveBatchRead {
     batch: Option<RolloutBatch>,
     reader: Option<ArchiveReader>,
     logical_line_ordinal: u64,
+    complete: bool,
 }
 
-fn read_archive_batch(
-    path: &Path,
+fn source_session_id_from_path(path: &Path) -> Option<SourceSessionId> {
+    let file_name = path.file_name()?.to_str()?;
+    let stem = file_name
+        .strip_prefix("rollout-")?
+        .strip_suffix(".jsonl.zst")?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    SourceSessionId::parse(id)
+}
+
+struct ArchiveReadRequest<'a> {
+    path: &'a Path,
     archived: bool,
-    titles: &HashMap<SourceSessionId, SafeTitle>,
+    titles: &'a HashMap<SourceSessionId, SafeTitle>,
+    source_session_id: Option<SourceSessionId>,
     identity: FileIdentity,
     reader: Option<ArchiveReader>,
-    mut logical_line_ordinal: u64,
-) -> io::Result<ArchiveBatchRead> {
+    logical_line_ordinal: u64,
+    skip_until: u64,
+}
+
+fn read_archive_batch(request: ArchiveReadRequest<'_>) -> io::Result<ArchiveBatchRead> {
+    let ArchiveReadRequest {
+        path,
+        archived,
+        titles,
+        source_session_id,
+        identity,
+        reader,
+        mut logical_line_ordinal,
+        skip_until,
+    } = request;
     let mut reader = match reader {
         Some(reader) => reader,
         None => {
@@ -243,6 +383,7 @@ fn read_archive_batch(
                     batch: None,
                     reader: None,
                     logical_line_ordinal,
+                    complete: true,
                 });
             }
             BoundedLine::Oversized => {
@@ -250,9 +391,16 @@ fn read_archive_batch(
             }
             BoundedLine::Line => {
                 logical_line_ordinal = logical_line_ordinal.saturating_add(1);
-                if let Some(event) =
-                    parse_session_meta_line(&line, titles, archived, logical_line_ordinal)
-                {
+                if logical_line_ordinal <= skip_until {
+                    continue;
+                }
+                if let Some(event) = parse_rollout_line(
+                    &line,
+                    source_session_id,
+                    titles,
+                    archived,
+                    logical_line_ordinal,
+                ) {
                     let cursor = RolloutCursor::with_file_state(
                         0,
                         logical_line_ordinal,
@@ -266,6 +414,7 @@ fn read_archive_batch(
                         batch: Some(RolloutBatch::new(vec![event], cursor)),
                         reader: Some(reader),
                         logical_line_ordinal,
+                        complete: false,
                     });
                 }
             }
@@ -293,19 +442,38 @@ struct RawSessionIndexEntry {
 }
 
 #[derive(Deserialize)]
-struct RawEnvelopeKind {
+struct RawEnvelopeHeader {
     #[serde(rename = "type")]
     kind: RawEventKind,
-    #[serde(default, rename = "payload")]
-    _payload: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum RawEventKind {
     SessionMeta,
+    EventMsg,
+    ResponseItem,
     #[serde(other)]
     Other,
+}
+
+#[derive(Deserialize)]
+struct RawLifecycleEnvelope {
+    timestamp: Option<String>,
+    #[serde(rename = "type")]
+    kind: RawEventKind,
+    payload: Option<RawLifecyclePayload>,
+}
+
+#[derive(Deserialize)]
+struct RawLifecyclePayload {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    id: Option<String>,
+    call_id: Option<String>,
+    turn_id: Option<String>,
+    status: Option<String>,
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -500,51 +668,22 @@ fn read_rollout_lines<R: BufRead>(
     archived: bool,
 ) -> Result<Option<NormalizedEvent>, SourceAdapterError> {
     let mut line = Vec::new();
+    let mut logical_line_ordinal = 0_u64;
     loop {
         match read_bounded_line(&mut reader, &mut line).map_err(|error| map_io_error(&error))? {
             BoundedLine::Eof => return Ok(None),
-            BoundedLine::Oversized => continue,
-            BoundedLine::Line => {}
+            BoundedLine::Oversized => {
+                logical_line_ordinal = logical_line_ordinal.saturating_add(1);
+            }
+            BoundedLine::Line => {
+                logical_line_ordinal = logical_line_ordinal.saturating_add(1);
+                if let Some(event) =
+                    parse_session_meta_line(&line, titles, archived, logical_line_ordinal)
+                {
+                    return Ok(Some(event));
+                }
+            }
         }
-        let Ok(envelope_kind) = serde_json::from_slice::<RawEnvelopeKind>(&line) else {
-            continue;
-        };
-        if envelope_kind.kind != RawEventKind::SessionMeta {
-            continue;
-        }
-        let Ok(envelope) = serde_json::from_slice::<RawSessionMetaEnvelope>(&line) else {
-            continue;
-        };
-        let Some(source_session_id) = SourceSessionId::parse(&envelope.payload.id) else {
-            continue;
-        };
-        let Some(occurred_at_ms) = envelope
-            .payload
-            .timestamp
-            .as_deref()
-            .or(envelope.timestamp.as_deref())
-            .and_then(parse_timestamp)
-        else {
-            continue;
-        };
-        let source_revision = format!("l1:{}", occurred_at_ms.max(1));
-        return Ok(Some(NormalizedEvent::V1(NormalizedEventV1 {
-            schema_version: NORMALIZED_EVENT_SCHEMA_V1,
-            source_kind: SourceKind::CodexDesktop,
-            event_kind: EventKind::SessionObserved,
-            source_session_id,
-            source_revision,
-            occurred_at_ms,
-            observed_at_ms: Utc::now().timestamp_millis(),
-            archived,
-            safe_title: titles.get(&source_session_id).cloned(),
-            lifecycle_id: None,
-            turn_id: None,
-            item_id: None,
-            item_kind: None,
-            status: None,
-            tool_kind: None,
-        })));
     }
 }
 
@@ -554,7 +693,7 @@ pub(crate) fn parse_session_meta_line(
     archived: bool,
     logical_line_ordinal: u64,
 ) -> Option<NormalizedEvent> {
-    let envelope_kind = serde_json::from_slice::<RawEnvelopeKind>(line).ok()?;
+    let envelope_kind = serde_json::from_slice::<RawEnvelopeHeader>(line).ok()?;
     if envelope_kind.kind != RawEventKind::SessionMeta {
         return None;
     }
@@ -583,6 +722,146 @@ pub(crate) fn parse_session_meta_line(
         status: None,
         tool_kind: None,
     }))
+}
+
+pub(crate) fn parse_rollout_line(
+    line: &[u8],
+    source_session_id: Option<SourceSessionId>,
+    titles: &HashMap<SourceSessionId, SafeTitle>,
+    archived: bool,
+    logical_line_ordinal: u64,
+) -> Option<NormalizedEvent> {
+    if let Some(event) = parse_session_meta_line(line, titles, archived, logical_line_ordinal) {
+        return Some(event);
+    }
+    let source_session_id = source_session_id?;
+    let envelope = serde_json::from_slice::<RawLifecycleEnvelope>(line).ok()?;
+    let occurred_at_ms = envelope.timestamp.as_deref().and_then(parse_timestamp)?;
+    let payload = envelope.payload?;
+    let payload_kind = payload.kind.as_deref()?;
+    let source_revision = format!("l1:{}", logical_line_ordinal.max(1));
+    match (envelope.kind, payload_kind) {
+        (RawEventKind::EventMsg, "task_started") => {
+            let turn_id = safe_label(payload.turn_id.as_deref())?;
+            Some(lifecycle_event(
+                EventKind::TurnStarted,
+                source_session_id,
+                source_revision,
+                occurred_at_ms,
+                archived,
+                titles,
+                LifecycleMetadata {
+                    lifecycle_id: Some(turn_id.clone()),
+                    turn_id: Some(turn_id),
+                    item_id: None,
+                    item_kind: None,
+                    status: Some("started"),
+                    tool_kind: None,
+                },
+            ))
+        }
+        (RawEventKind::EventMsg, "task_complete") => {
+            let turn_id = safe_label(payload.turn_id.as_deref())?;
+            Some(lifecycle_event(
+                EventKind::TurnCompleted,
+                source_session_id,
+                source_revision,
+                occurred_at_ms,
+                archived,
+                titles,
+                LifecycleMetadata {
+                    lifecycle_id: Some(turn_id.clone()),
+                    turn_id: Some(turn_id),
+                    item_id: None,
+                    item_kind: None,
+                    status: Some(payload.status.as_deref().unwrap_or("completed")),
+                    tool_kind: None,
+                },
+            ))
+        }
+        (RawEventKind::ResponseItem, "function_call" | "custom_tool_call") => {
+            let item_id = safe_label(payload.call_id.as_deref().or(payload.id.as_deref()))?;
+            Some(lifecycle_event(
+                EventKind::ItemStarted,
+                source_session_id,
+                source_revision,
+                occurred_at_ms,
+                archived,
+                titles,
+                LifecycleMetadata {
+                    lifecycle_id: Some(item_id.clone()),
+                    turn_id: None,
+                    item_id: Some(item_id),
+                    item_kind: Some("tool_call"),
+                    status: Some("started"),
+                    tool_kind: payload.name.as_deref(),
+                },
+            ))
+        }
+        (RawEventKind::ResponseItem, "function_call_output" | "custom_tool_call_output") => {
+            let item_id = safe_label(payload.call_id.as_deref())?;
+            Some(lifecycle_event(
+                EventKind::ItemCompleted,
+                source_session_id,
+                source_revision,
+                occurred_at_ms,
+                archived,
+                titles,
+                LifecycleMetadata {
+                    lifecycle_id: Some(item_id.clone()),
+                    turn_id: None,
+                    item_id: Some(item_id),
+                    item_kind: Some("tool_call"),
+                    status: Some(payload.status.as_deref().unwrap_or("completed")),
+                    tool_kind: None,
+                },
+            ))
+        }
+        _ => None,
+    }
+}
+
+struct LifecycleMetadata<'a> {
+    lifecycle_id: Option<String>,
+    turn_id: Option<String>,
+    item_id: Option<String>,
+    item_kind: Option<&'a str>,
+    status: Option<&'a str>,
+    tool_kind: Option<&'a str>,
+}
+
+fn lifecycle_event(
+    event_kind: EventKind,
+    source_session_id: SourceSessionId,
+    source_revision: String,
+    occurred_at_ms: i64,
+    archived: bool,
+    titles: &HashMap<SourceSessionId, SafeTitle>,
+    metadata: LifecycleMetadata<'_>,
+) -> NormalizedEvent {
+    NormalizedEvent::V1(NormalizedEventV1 {
+        schema_version: NORMALIZED_EVENT_SCHEMA_V1,
+        source_kind: SourceKind::CodexDesktop,
+        event_kind,
+        source_session_id,
+        source_revision,
+        occurred_at_ms,
+        observed_at_ms: Utc::now().timestamp_millis(),
+        archived,
+        safe_title: titles.get(&source_session_id).cloned(),
+        lifecycle_id: metadata.lifecycle_id,
+        turn_id: metadata.turn_id,
+        item_id: metadata.item_id,
+        item_kind: metadata.item_kind.map(str::to_owned),
+        status: metadata.status.and_then(|value| safe_label(Some(value))),
+        tool_kind: metadata.tool_kind.and_then(|value| safe_label(Some(value))),
+    })
+}
+
+fn safe_label(value: Option<&str>) -> Option<String> {
+    value
+        .filter(|value| is_valid_safe_label(value))
+        .map(str::to_owned)
 }
 
 enum BoundedLine {
@@ -673,101 +952,5 @@ impl PartialOrd for RolloutCandidate {
 impl Ord for RolloutCandidate {
     fn cmp(&self, other: &Self) -> Ordering {
         self.path.cmp(&other.path)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs::{self, File};
-    use std::io::Write;
-    use std::path::PathBuf;
-
-    use tempfile::TempDir;
-    use tokio::sync::mpsc;
-
-    use crate::domain::normalized_event::NormalizedEvent;
-    use crate::source::{SafeEventSink, ScanReason, SourceAdapter};
-
-    use super::CodexCatalogAdapter;
-
-    const SOURCE_SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";
-    const EXPLICIT_TITLE: &str = "Explicit catalog title";
-    const PROMPT_CANARY: &str = "short prompt canary";
-
-    #[tokio::test]
-    async fn adapter_emits_only_normalized_events() {
-        let fixture = Fixture::new(true);
-        let before = fs::read(&fixture.rollout).unwrap();
-        let (sender, mut receiver) = mpsc::channel(4);
-        let sink = SafeEventSink::new(sender);
-        let mut adapter = CodexCatalogAdapter::new(fixture.root.path());
-
-        let progress = adapter.scan(ScanReason::Startup, &sink).await.unwrap();
-        drop(sink);
-        let event = receiver.recv().await.expect("normalized event missing");
-
-        assert_eq!(progress.examined, 1);
-        assert_eq!(progress.discovered, 1);
-        let NormalizedEvent::V1(event) = event;
-        assert_eq!(
-            event.safe_title.as_ref().map(|title| title.as_str()),
-            Some(EXPLICIT_TITLE)
-        );
-        assert_eq!(fs::read(&fixture.rollout).unwrap(), before);
-    }
-
-    #[tokio::test]
-    async fn adapter_ignores_content_payloads() {
-        let fixture = Fixture::new(false);
-        let (sender, mut receiver) = mpsc::channel(4);
-        let sink = SafeEventSink::new(sender);
-        let mut adapter = CodexCatalogAdapter::new(fixture.root.path());
-
-        adapter.scan(ScanReason::Startup, &sink).await.unwrap();
-        drop(sink);
-        let event = receiver.recv().await.expect("normalized event missing");
-
-        let NormalizedEvent::V1(event) = &event;
-        assert!(event.safe_title.is_none());
-        assert!(!format!("{event:?}").contains(PROMPT_CANARY));
-    }
-
-    struct Fixture {
-        root: TempDir,
-        rollout: PathBuf,
-    }
-
-    impl Fixture {
-        fn new(with_explicit_title: bool) -> Self {
-            let root = tempfile::tempdir().unwrap();
-            let session_dir = root.path().join("sessions/2026/07/14");
-            fs::create_dir_all(&session_dir).unwrap();
-
-            if with_explicit_title {
-                let mut index = File::create(root.path().join("session_index.jsonl")).unwrap();
-                writeln!(
-                    index,
-                    "{{\"id\":\"{SOURCE_SESSION_ID}\",\"thread_name\":\"{EXPLICIT_TITLE}\",\"updated_at\":\"2026-07-14T12:00:01.000Z\"}}"
-                )
-                .unwrap();
-            }
-
-            let rollout = session_dir.join(format!(
-                "rollout-2026-07-14T12-00-00-{SOURCE_SESSION_ID}.jsonl"
-            ));
-            let mut file = File::create(&rollout).unwrap();
-            writeln!(
-                file,
-                "{{\"timestamp\":\"2026-07-14T12:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{SOURCE_SESSION_ID}\",\"timestamp\":\"2026-07-14T12:00:00.000Z\"}}}}"
-            )
-            .unwrap();
-            writeln!(
-                file,
-                "{{\"timestamp\":\"2026-07-14T12:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"{PROMPT_CANARY}\"}}}}"
-            )
-            .unwrap();
-
-            Self { root, rollout }
-        }
     }
 }

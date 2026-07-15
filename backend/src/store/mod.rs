@@ -1,6 +1,8 @@
 pub mod queries;
 pub mod writer;
 
+use std::collections::HashMap;
+
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
@@ -8,6 +10,7 @@ use crate::domain::normalized_event::NormalizedEvent;
 use crate::domain::session::{IgnoredId, RecordId, ScanGeneration, ScanReason, ScanState};
 use crate::domain::source_health::SourceHealthUpdate;
 use crate::otlp::{OtlpCommitSummary, OtlpEvidence};
+use crate::privacy::SafeTitle;
 use crate::source::rollout_contract::RolloutCursor;
 
 pub type StoreReply<T> = Result<T, StoreError>;
@@ -24,8 +27,6 @@ pub enum StoreError {
     RecordNotFound,
     #[error("numeric value exceeds the storage range")]
     NumericOverflow,
-    #[error("management operation is not available yet")]
-    ManagementUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +94,24 @@ pub enum StoreCommand {
         event: NormalizedEvent,
         cursor: RolloutCursor,
         health: Option<Box<SourceHealthUpdate>>,
+        reply: oneshot::Sender<StoreReply<CommitAck>>,
+    },
+    CommitRolloutCursor {
+        generation: ScanGeneration,
+        source_session_id: crate::domain::normalized_event::SourceSessionId,
+        cursor: RolloutCursor,
+        health: Option<Box<SourceHealthUpdate>>,
+        reply: oneshot::Sender<StoreReply<CommitAck>>,
+    },
+    ReconcileRolloutSources {
+        generation: ScanGeneration,
+        present: Vec<crate::domain::normalized_event::SourceSessionId>,
+        observed_at_ms: i64,
+        reply: oneshot::Sender<StoreReply<CommitAck>>,
+    },
+    RefreshRolloutTitles {
+        generation: ScanGeneration,
+        titles: HashMap<crate::domain::normalized_event::SourceSessionId, SafeTitle>,
         reply: oneshot::Sender<StoreReply<CommitAck>>,
     },
     IngestOtlp {
@@ -182,6 +201,57 @@ impl StoreHandle {
             event,
             cursor,
             health: Some(Box::new(health)),
+            reply,
+        })
+        .await?;
+        response.await.map_err(|_| StoreError::WriterStopped)?
+    }
+
+    pub async fn commit_rollout_cursor(
+        &self,
+        generation: ScanGeneration,
+        source_session_id: crate::domain::normalized_event::SourceSessionId,
+        cursor: RolloutCursor,
+        health: Option<SourceHealthUpdate>,
+    ) -> StoreReply<CommitAck> {
+        let (reply, response) = oneshot::channel();
+        self.send(StoreCommand::CommitRolloutCursor {
+            generation,
+            source_session_id,
+            cursor,
+            health: health.map(Box::new),
+            reply,
+        })
+        .await?;
+        response.await.map_err(|_| StoreError::WriterStopped)?
+    }
+
+    pub async fn reconcile_rollout_sources(
+        &self,
+        generation: ScanGeneration,
+        present: Vec<crate::domain::normalized_event::SourceSessionId>,
+        observed_at_ms: i64,
+    ) -> StoreReply<CommitAck> {
+        let (reply, response) = oneshot::channel();
+        self.send(StoreCommand::ReconcileRolloutSources {
+            generation,
+            present,
+            observed_at_ms,
+            reply,
+        })
+        .await?;
+        response.await.map_err(|_| StoreError::WriterStopped)?
+    }
+
+    pub async fn refresh_rollout_titles(
+        &self,
+        generation: ScanGeneration,
+        titles: HashMap<crate::domain::normalized_event::SourceSessionId, SafeTitle>,
+    ) -> StoreReply<CommitAck> {
+        let (reply, response) = oneshot::channel();
+        self.send(StoreCommand::RefreshRolloutTitles {
+            generation,
+            titles,
             reply,
         })
         .await?;

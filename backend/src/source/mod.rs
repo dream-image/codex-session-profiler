@@ -53,9 +53,11 @@ pub enum SourceAdapterError {
 pub trait SourceAdapter: Send {
     async fn scan(
         &mut self,
-        reason: ScanReason,
-        sink: &SafeEventSink,
-    ) -> Result<ScanProgress, SourceAdapterError>;
+        _reason: ScanReason,
+        _sink: &SafeEventSink,
+    ) -> Result<ScanProgress, SourceAdapterError> {
+        Err(SourceAdapterError::IncompatibleFormat)
+    }
 
     async fn scan_rollout(
         &mut self,
@@ -280,23 +282,60 @@ async fn run_managed_generation(
         .scan_rollout(reason, generation, store.clone())
         .await
     {
-        let progress = result?;
-        let terminal = if progress.discovered == 0 {
-            ScanState::NoSessions {
-                generation,
-                progress,
+        match result {
+            Ok(progress) => {
+                let terminal = if progress.examined == 0 {
+                    ScanState::NoSessions {
+                        generation,
+                        progress,
+                    }
+                } else {
+                    ScanState::Complete {
+                        generation,
+                        progress,
+                    }
+                };
+                store
+                    .complete_scan(generation, terminal)
+                    .await
+                    .map_err(|_| SourceAdapterError::Io)?;
+                return Ok(progress);
             }
-        } else {
-            ScanState::Complete {
-                generation,
-                progress,
+            Err(error) => {
+                if matches!(error, SourceAdapterError::MissingDirectory) {
+                    let _ = store
+                        .reconcile_rollout_sources(
+                            generation,
+                            Vec::new(),
+                            chrono::Utc::now().timestamp_millis(),
+                        )
+                        .await;
+                }
+                let terminal = match error {
+                    SourceAdapterError::MissingDirectory => ScanState::MissingDirectory {
+                        generation,
+                        progress: empty,
+                    },
+                    SourceAdapterError::PermissionDenied => ScanState::PermissionDenied {
+                        generation,
+                        progress: empty,
+                    },
+                    SourceAdapterError::IncompatibleFormat => ScanState::IncompatibleFormat {
+                        generation,
+                        progress: empty,
+                    },
+                    _ => ScanState::IncompatibleFormat {
+                        generation,
+                        progress: empty,
+                    },
+                };
+                store
+                    .complete_scan(generation, terminal)
+                    .await
+                    .map_err(|_| SourceAdapterError::Io)?;
+                return Err(error);
             }
-        };
-        store
-            .complete_scan(generation, terminal)
-            .await
-            .map_err(|_| SourceAdapterError::Io)?;
-        return Ok(progress);
+        }
     }
 
     let (sender, mut receiver) = mpsc::channel(32);
@@ -374,16 +413,15 @@ async fn commit_candidate(
         .await
         .map_err(|_| SourceAdapterError::Io)?;
     *discovered = discovered.saturating_add(1);
-    let progress = ScanProgress {
-        examined: *discovered,
-        discovered: *discovered,
-    };
     store
         .update_scan_progress(
             generation,
             ScanState::Scanning {
                 generation,
-                progress,
+                progress: ScanProgress {
+                    examined: *discovered,
+                    discovered: *discovered,
+                },
             },
         )
         .await

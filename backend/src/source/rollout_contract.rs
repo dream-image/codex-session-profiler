@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::domain::normalized_event::NormalizedEvent;
+use crate::domain::normalized_event::{NormalizedEvent, SourceSessionId};
 use crate::domain::session::ScanGeneration;
 use crate::domain::source_health::SourceHealthUpdate;
 use crate::store::{CommitAck, StoreError, StoreHandle};
@@ -15,6 +15,7 @@ pub struct RolloutCursor {
     pub file_size: u64,
     pub file_mtime_ms: u64,
     pub archived: bool,
+    pub complete: bool,
 }
 
 impl RolloutCursor {
@@ -27,6 +28,7 @@ impl RolloutCursor {
             file_size: byte_offset,
             file_mtime_ms: 0,
             archived: false,
+            complete: false,
         }
     }
 
@@ -47,7 +49,13 @@ impl RolloutCursor {
             file_size,
             file_mtime_ms,
             archived,
+            complete: false,
         }
+    }
+
+    pub fn completed(mut self) -> Self {
+        self.complete = true;
+        self
     }
 }
 
@@ -81,6 +89,10 @@ pub enum RolloutContractError {
 #[async_trait]
 pub trait RolloutEventSource: Send {
     async fn next_batch(&mut self) -> Result<Option<RolloutBatch>, RolloutContractError>;
+
+    fn completion_cursor(&self) -> Option<(SourceSessionId, RolloutCursor)> {
+        None
+    }
 }
 
 #[async_trait]
@@ -128,6 +140,26 @@ impl RolloutCommitSink for StoreHandleRolloutWriter {
             committed: fact_count > 0,
             fact_count,
             committed_revision,
+        })
+    }
+}
+
+impl StoreHandleRolloutWriter {
+    pub async fn commit_cursor(
+        &self,
+        source_session_id: SourceSessionId,
+        cursor: RolloutCursor,
+        health: Option<SourceHealthUpdate>,
+    ) -> Result<CommitReceipt, RolloutContractError> {
+        let ack = self
+            .store
+            .commit_rollout_cursor(self.generation, source_session_id, cursor, health)
+            .await
+            .map_err(|_| RolloutContractError::Commit)?;
+        Ok(CommitReceipt {
+            committed: true,
+            fact_count: 0,
+            committed_revision: Some(ack.revision),
         })
     }
 }

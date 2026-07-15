@@ -150,6 +150,46 @@ async fn run_writer(
                 .await;
                 let _ = reply.send(result);
             }
+            StoreCommand::CommitRolloutCursor {
+                generation,
+                source_session_id,
+                cursor,
+                health,
+                reply,
+            } => {
+                let result = commit_rollout_cursor(
+                    &mut connection,
+                    generation,
+                    source_session_id,
+                    &cursor,
+                    health.as_deref(),
+                )
+                .await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::ReconcileRolloutSources {
+                generation,
+                present,
+                observed_at_ms,
+                reply,
+            } => {
+                let result = reconcile_rollout_sources(
+                    &mut connection,
+                    generation,
+                    &present,
+                    observed_at_ms,
+                )
+                .await;
+                let _ = reply.send(result);
+            }
+            StoreCommand::RefreshRolloutTitles {
+                generation,
+                titles,
+                reply,
+            } => {
+                let result = refresh_rollout_titles(&mut connection, generation, &titles).await;
+                let _ = reply.send(result);
+            }
             StoreCommand::IngestOtlp {
                 evidence,
                 received_at_ms,
@@ -265,7 +305,7 @@ async fn ingest(
     }
 
     let existing_record_id: Option<String> = sqlx::query_scalar(
-        "SELECT record_id FROM normalized_events WHERE source_session_id = ? ORDER BY source_revision LIMIT 1",
+        "SELECT record_id FROM normalized_events WHERE source_session_id = ? ORDER BY CAST(substr(source_revision, 4) AS INTEGER) LIMIT 1",
     )
     .bind(event_v1.source_session_id)
     .fetch_optional(&mut *transaction)
@@ -345,7 +385,9 @@ async fn ingest(
         persist_rollout_cursor(&mut transaction, event_v1.source_session_id, &cursor).await?;
     }
 
-    if let Some(health) = health {
+    let health_persisted = health.is_some_and(|_| inserted > 0 || archived_upgrade);
+    if health_persisted {
+        let health = health.expect("health is present when persistence is enabled");
         persist_source_health(&mut transaction, health).await?;
         if fault.is_some_and(|value| value == WriterFault::AfterHealthPersist) {
             *fault = None;
@@ -353,7 +395,7 @@ async fn ingest(
         }
     }
 
-    if inserted == 0 && !archived_upgrade && health.is_none() && otlp_match_updates == 0 {
+    if inserted == 0 && !archived_upgrade && !health_persisted && otlp_match_updates == 0 {
         transaction.commit().await.map_err(store_database_error)?;
         return Ok(CommitAck {
             revision: state.revision,
@@ -596,10 +638,276 @@ fn is_otlp_token(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
 }
 
+async fn commit_rollout_cursor(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    source_session_id: crate::domain::normalized_event::SourceSessionId,
+    cursor: &RolloutCursor,
+    health: Option<&SourceHealthUpdate>,
+) -> StoreReply<CommitAck> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    if !state.accepts(generation.0) {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
+    let previous_cursor: Option<(String, i64, i64, i64, i64, bool, bool)> = sqlx::query_as(
+        "SELECT physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, complete FROM rollout_cursors WHERE source_session_id = ?",
+    )
+    .bind(source_session_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    let cursor_changed = previous_cursor
+        != Some((
+            cursor.physical_identity.clone(),
+            to_storage_u64(cursor.byte_offset)?,
+            to_storage_u64(cursor.logical_line_ordinal)?,
+            to_storage_u64(cursor.file_size)?,
+            to_storage_u64(cursor.file_mtime_ms)?,
+            cursor.archived,
+            cursor.complete,
+        ));
+
+    let health_changed = if let Some(health) = health {
+        let existing: Option<PersistedHealthKey> = sqlx::query_as(
+            "SELECT health_status, enabled, readable, lag_kind, lag_ms, lag_reason, partial_reason, observation_state FROM rollout_source_health WHERE source_session_id = ?",
+        )
+        .bind(source_session_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+        existing
+            != Some((
+                health.status.as_str().to_owned(),
+                health.enabled,
+                health.readable,
+                match health.lag {
+                    Lag::Reliable { .. } => "reliable".to_owned(),
+                    Lag::Unknown { .. } => "unknown".to_owned(),
+                },
+                match health.lag {
+                    Lag::Reliable { lag_ms } => Some(to_storage_u64(lag_ms)?),
+                    Lag::Unknown { .. } => None,
+                },
+                match health.lag {
+                    Lag::Reliable { .. } => None,
+                    Lag::Unknown { reason } => reason.map(|reason| reason.as_str().to_owned()),
+                },
+                health
+                    .partial_reason
+                    .map(|reason| reason.as_str().to_owned()),
+                health.observation_state.as_str().to_owned(),
+            ))
+    } else {
+        false
+    };
+
+    if cursor_changed {
+        persist_rollout_cursor(&mut transaction, source_session_id, cursor).await?;
+    }
+    if health_changed {
+        persist_source_health(
+            &mut transaction,
+            health.expect("health is present when persistence is enabled"),
+        )
+        .await?;
+    }
+    if !health_changed {
+        transaction.commit().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(CommitAck { revision })
+}
+
+type PersistedHealthKey = (
+    String,
+    bool,
+    bool,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
+async fn reconcile_rollout_sources(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    present: &[crate::domain::normalized_event::SourceSessionId],
+    observed_at_ms: i64,
+) -> StoreReply<CommitAck> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    if !state.accepts(generation.0) {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT source_session_id FROM rollout_source_health UNION SELECT source_session_id FROM normalized_events",
+    )
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(store_database_error)?;
+    let mut changed = false;
+    for id in ids {
+        let source_session_id = crate::domain::normalized_event::SourceSessionId::parse(&id)
+            .ok_or(StoreError::Database)?;
+        if present.contains(&source_session_id) {
+            continue;
+        }
+        let existing: Option<(String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT health_status, readable, partial_reason FROM rollout_source_health WHERE source_session_id = ?",
+        )
+        .bind(source_session_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+        if existing.as_ref().is_some_and(|(status, readable, reason)| {
+            status == "offline" && !readable && reason.as_deref() == Some("source_missing")
+        }) {
+            continue;
+        }
+        persist_source_health(
+            &mut transaction,
+            &SourceHealthUpdate::for_missing(source_session_id, observed_at_ms),
+        )
+        .await?;
+        changed = true;
+    }
+
+    if !changed {
+        transaction.commit().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(CommitAck { revision })
+}
+
+async fn refresh_rollout_titles(
+    connection: &mut SqliteConnection,
+    generation: ScanGeneration,
+    titles: &std::collections::HashMap<
+        crate::domain::normalized_event::SourceSessionId,
+        crate::privacy::SafeTitle,
+    >,
+) -> StoreReply<CommitAck> {
+    let mut transaction = connection.begin().await.map_err(store_database_error)?;
+    let state = load_state_head(&mut transaction).await?;
+    if !state.accepts(generation.0) {
+        transaction.rollback().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+
+    let mut changed = false;
+    for (source_session_id, title) in titles {
+        let rows: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT idempotency_key, archived FROM normalized_events WHERE source_session_id = ? AND (explicit_title IS NULL OR explicit_title <> ?)",
+        )
+        .bind(source_session_id)
+        .bind(title.as_str())
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+        for (idempotency_key, archived) in rows {
+            let safe_payload = serde_json::json!({
+                "archived": archived,
+                "safeTitle": title.as_str(),
+            })
+            .to_string();
+            sqlx::query(
+                "UPDATE normalized_events SET explicit_title = ?, safe_payload = ? WHERE idempotency_key = ?",
+            )
+            .bind(title.as_str())
+            .bind(safe_payload)
+            .bind(idempotency_key)
+            .execute(&mut *transaction)
+            .await
+            .map_err(store_database_error)?;
+            changed = true;
+        }
+        let display_changed = sqlx::query(
+            "UPDATE session_catalog SET explicit_title = ?, display_title = ? WHERE source_session_id = ? AND (explicit_title IS NULL OR explicit_title <> ?)",
+        )
+        .bind(title.as_str())
+        .bind(title.as_str())
+        .bind(source_session_id)
+        .bind(title.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?
+        .rows_affected();
+        changed |= display_changed > 0;
+    }
+
+    if !changed {
+        transaction.commit().await.map_err(store_database_error)?;
+        return Ok(CommitAck {
+            revision: state.revision,
+        });
+    }
+    let revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::NumericOverflow)?;
+    sqlx::query("UPDATE app_state SET revision = ? WHERE singleton_id = 1")
+        .bind(to_storage_u64(revision)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    transaction.commit().await.map_err(store_database_error)?;
+    Ok(CommitAck { revision })
+}
+
 async fn persist_source_health(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     health: &SourceHealthUpdate,
 ) -> StoreReply<()> {
+    let previous_event_at_ms: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT last_event_at_ms FROM rollout_source_health WHERE source_session_id = ?",
+    )
+    .bind(health.source_session_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(store_database_error)?
+    .flatten();
+    let effective_event_at_ms = match (previous_event_at_ms, health.event_at_ms) {
+        (Some(previous), Some(current)) => Some(previous.max(current)),
+        (Some(previous), None) => Some(previous),
+        (None, current) => current,
+    };
     let previous_sequence: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(observation_sequence), 0) FROM rollout_source_observations WHERE source_session_id = ?",
     )
@@ -612,13 +920,53 @@ async fn persist_source_health(
         .ok_or(StoreError::NumericOverflow)?;
     let counts = health.warning_deltas;
     let warning_count = to_storage_u64(counts.total())?;
-    let (lag_kind, lag_ms, lag_reason) = match health.lag {
-        Lag::Reliable { lag_ms } => ("reliable", Some(to_storage_u64(lag_ms)?), None),
-        Lag::Unknown { reason } => ("unknown", None, reason.map(|reason| reason.as_str())),
+    let (lag_kind, lag_ms, lag_reason) = match health.event_at_ms {
+        Some(event_at_ms) if event_at_ms <= health.observed_at_ms => (
+            "reliable",
+            Some(to_storage_u64(
+                (health.observed_at_ms - event_at_ms) as u64,
+            )?),
+            None,
+        ),
+        Some(_) => ("unknown", None, Some("clock_anomaly")),
+        None => match health.lag {
+            Lag::Reliable { lag_ms } => ("reliable", Some(to_storage_u64(lag_ms)?), None),
+            Lag::Unknown { reason } => ("unknown", None, reason.map(|reason| reason.as_str())),
+        },
     };
     let warning_kind = first_warning_kind(counts);
     sqlx::query(
-        "INSERT INTO rollout_source_health (source_session_id, health_status, enabled, readable, lag_kind, lag_ms, lag_reason, warning_count, unknown_event_count, parse_failure_count, cursor_rebuild_count, clock_anomaly_count, source_unreadable_count, source_missing_count, partial_reason, last_event_at_ms, last_observed_at_ms, last_committed_at_ms, observation_state, observation_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET health_status = excluded.health_status, enabled = excluded.enabled, readable = excluded.readable, lag_kind = excluded.lag_kind, lag_ms = excluded.lag_ms, lag_reason = excluded.lag_reason, warning_count = rollout_source_health.warning_count + excluded.warning_count, unknown_event_count = rollout_source_health.unknown_event_count + excluded.unknown_event_count, parse_failure_count = rollout_source_health.parse_failure_count + excluded.parse_failure_count, cursor_rebuild_count = rollout_source_health.cursor_rebuild_count + excluded.cursor_rebuild_count, clock_anomaly_count = rollout_source_health.clock_anomaly_count + excluded.clock_anomaly_count, source_unreadable_count = rollout_source_health.source_unreadable_count + excluded.source_unreadable_count, source_missing_count = rollout_source_health.source_missing_count + excluded.source_missing_count, partial_reason = COALESCE(excluded.partial_reason, rollout_source_health.partial_reason), last_event_at_ms = COALESCE(excluded.last_event_at_ms, rollout_source_health.last_event_at_ms), last_observed_at_ms = MAX(rollout_source_health.last_observed_at_ms, excluded.last_observed_at_ms), last_committed_at_ms = MAX(rollout_source_health.last_committed_at_ms, excluded.last_committed_at_ms), observation_state = excluded.observation_state, observation_sequence = excluded.observation_sequence",
+        r#"INSERT INTO rollout_source_health (
+            source_session_id, health_status, enabled, readable, lag_kind, lag_ms, lag_reason,
+            warning_count, unknown_event_count, parse_failure_count, cursor_rebuild_count,
+            clock_anomaly_count, source_unreadable_count, source_missing_count, partial_reason,
+            last_event_at_ms, last_observed_at_ms, last_committed_at_ms, observation_state,
+            observation_sequence
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source_session_id) DO UPDATE SET
+            health_status = excluded.health_status,
+            enabled = excluded.enabled,
+            readable = excluded.readable,
+            lag_kind = excluded.lag_kind,
+            lag_ms = excluded.lag_ms,
+            lag_reason = excluded.lag_reason,
+            warning_count = rollout_source_health.warning_count + excluded.warning_count,
+            unknown_event_count = rollout_source_health.unknown_event_count + excluded.unknown_event_count,
+            parse_failure_count = rollout_source_health.parse_failure_count + excluded.parse_failure_count,
+            cursor_rebuild_count = rollout_source_health.cursor_rebuild_count + excluded.cursor_rebuild_count,
+            clock_anomaly_count = rollout_source_health.clock_anomaly_count + excluded.clock_anomaly_count,
+            source_unreadable_count = rollout_source_health.source_unreadable_count + excluded.source_unreadable_count,
+            source_missing_count = rollout_source_health.source_missing_count + excluded.source_missing_count,
+            partial_reason = excluded.partial_reason,
+            last_event_at_ms = CASE
+                WHEN excluded.last_event_at_ms IS NULL THEN rollout_source_health.last_event_at_ms
+                WHEN rollout_source_health.last_event_at_ms IS NULL THEN excluded.last_event_at_ms
+                ELSE MAX(rollout_source_health.last_event_at_ms, excluded.last_event_at_ms)
+            END,
+            last_observed_at_ms = MAX(rollout_source_health.last_observed_at_ms, excluded.last_observed_at_ms),
+            last_committed_at_ms = MAX(rollout_source_health.last_committed_at_ms, excluded.last_committed_at_ms),
+            observation_state = excluded.observation_state,
+            observation_sequence = excluded.observation_sequence"#,
     )
     .bind(health.source_session_id)
     .bind(health.status.as_str())
@@ -635,7 +983,7 @@ async fn persist_source_health(
     .bind(to_storage_u64(counts.source_unreadable)?)
     .bind(to_storage_u64(counts.source_missing)?)
     .bind(health.partial_reason.map(|reason| reason.as_str()))
-    .bind(health.event_at_ms)
+    .bind(effective_event_at_ms)
     .bind(health.observed_at_ms)
     .bind(health.committed_at_ms)
     .bind(health.observation_state.as_str())
@@ -677,7 +1025,7 @@ async fn persist_rollout_cursor(
     cursor: &RolloutCursor,
 ) -> StoreReply<()> {
     sqlx::query(
-        "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = MAX(rollout_cursors.archived, excluded.archived), updated_at_ms = excluded.updated_at_ms",
+        "INSERT INTO rollout_cursors (source_session_id, source_file_key, physical_identity, byte_offset, logical_line_ordinal, file_size, file_mtime_ms, archived, complete, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_file_key = excluded.source_file_key, physical_identity = excluded.physical_identity, byte_offset = excluded.byte_offset, logical_line_ordinal = excluded.logical_line_ordinal, file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, archived = excluded.archived, complete = excluded.complete, updated_at_ms = excluded.updated_at_ms",
     )
     .bind(source_session_id)
     .bind(&cursor.source_file_key)
@@ -687,7 +1035,8 @@ async fn persist_rollout_cursor(
     .bind(to_storage_u64(cursor.file_size)?)
     .bind(to_storage_u64(cursor.file_mtime_ms)?)
     .bind(cursor.archived)
-    .bind(cursor.file_mtime_ms as i64)
+    .bind(cursor.complete)
+    .bind(Utc::now().timestamp_millis())
     .execute(&mut **connection)
     .await
     .map_err(store_database_error)?;
@@ -818,6 +1167,21 @@ async fn delete_one(
         .execute(&mut *transaction)
         .await
         .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_cursors WHERE source_session_id = ?")
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_source_health WHERE source_session_id = ?")
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_source_observations WHERE source_session_id = ?")
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
     refresh_catalog_identity(&mut transaction)
         .await
         .map_err(store_database_error)?;
@@ -887,6 +1251,18 @@ async fn clear_all(
         .execute(&mut *transaction)
         .await
         .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_cursors")
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_source_health")
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_source_observations")
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
     let generation_fence = state
         .accepted_generation
         .max(state.generation_fence)
@@ -916,6 +1292,12 @@ async fn restore(
 ) -> StoreReply<RestoreAck> {
     let mut transaction = connection.begin().await.map_err(store_database_error)?;
     let state = load_state_head(&mut transaction).await?;
+    let source_session_id: Option<String> =
+        sqlx::query_scalar("SELECT source_session_id FROM ignored_sessions WHERE ignored_id = ?")
+            .bind(payload.ignored_id.0.to_string())
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(store_database_error)?;
     let deleted = sqlx::query("DELETE FROM ignored_sessions WHERE ignored_id = ?")
         .bind(payload.ignored_id.0.to_string())
         .execute(&mut *transaction)
@@ -926,6 +1308,22 @@ async fn restore(
         transaction.rollback().await.map_err(store_database_error)?;
         return Err(StoreError::RecordNotFound);
     }
+    let source_session_id = source_session_id.ok_or(StoreError::RecordNotFound)?;
+    sqlx::query("DELETE FROM rollout_cursors WHERE source_session_id = ?")
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_source_health WHERE source_session_id = ?")
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
+    sqlx::query("DELETE FROM rollout_source_observations WHERE source_session_id = ?")
+        .bind(&source_session_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(store_database_error)?;
     let revision = state
         .revision
         .checked_add(1)

@@ -18,6 +18,10 @@ pub(crate) struct StoredCursor {
     pub(crate) physical_identity: String,
     pub(crate) byte_offset: u64,
     pub(crate) logical_line_ordinal: u64,
+    pub(crate) file_size: u64,
+    pub(crate) file_mtime_ms: u64,
+    pub(crate) archived: bool,
+    pub(crate) complete: bool,
 }
 
 pub(crate) fn inspect_file(path: &Path) -> io::Result<FileIdentity> {
@@ -41,15 +45,23 @@ pub(crate) fn inspect_file(path: &Path) -> io::Result<FileIdentity> {
     })
 }
 
-pub(crate) fn resume_position(stored: Option<&StoredCursor>, current: &FileIdentity) -> (u64, u64) {
+pub(crate) fn resume_position(
+    stored: Option<&StoredCursor>,
+    current: &FileIdentity,
+    archived: bool,
+) -> (u64, u64) {
     let Some(stored) = stored else {
         return (0, 0);
     };
-    if stored.physical_identity == current.key && stored.byte_offset <= current.size {
-        (stored.byte_offset, stored.logical_line_ordinal)
-    } else {
-        (0, 0)
+    if stored.physical_identity == current.key
+        && stored.archived == archived
+        && stored.byte_offset <= current.size
+        && (!archived
+            || (stored.file_size == current.size && stored.file_mtime_ms == current.modified_at_ms))
+    {
+        return (stored.byte_offset, stored.logical_line_ordinal);
     }
+    (0, 0)
 }
 
 #[cfg(unix)]

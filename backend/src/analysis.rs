@@ -129,6 +129,7 @@ pub fn build_analysis(
             }
         }
     }
+    activity_windows = merge_windows(activity_windows);
     let mut segments = Vec::new();
     for (start, end) in activity_windows.iter().copied() {
         if start >= end {
@@ -192,6 +193,23 @@ fn lifecycle_windows(facts: &[RolloutAnalysisFact]) -> Vec<(i64, i64)> {
     }
     windows.sort_unstable();
     windows
+}
+
+fn merge_windows(mut windows: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    windows.sort_unstable();
+    let mut merged = Vec::with_capacity(windows.len());
+    for (start, end) in windows {
+        let Some((_, previous_end)) = merged.last_mut() else {
+            merged.push((start, end));
+            continue;
+        };
+        if start <= *previous_end {
+            *previous_end = (*previous_end).max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    merged
 }
 
 fn rollout_candidates(facts: &[RolloutAnalysisFact]) -> Vec<Candidate> {

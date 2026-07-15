@@ -26,6 +26,7 @@ pub async fn apply_normalized_event(
             explicit_title: event.safe_title.as_ref().map(|title| title.as_str()),
         },
         revision,
+        true,
     )
     .await
 }
@@ -45,7 +46,7 @@ pub async fn replay_session_catalog(
 ) -> Result<Vec<SessionRecord>, sqlx::Error> {
     let mut transaction = connection.begin().await?;
     let facts = sqlx::query(
-        "SELECT record_id, source_session_id, source_revision, occurred_at_ms, archived, explicit_title FROM normalized_events ORDER BY source_session_id, source_revision, observed_at_ms, idempotency_key",
+        "SELECT record_id, source_session_id, source_revision, occurred_at_ms, archived, explicit_title FROM normalized_events ORDER BY source_session_id, CAST(substr(source_revision, 4) AS INTEGER), observed_at_ms, idempotency_key",
     )
     .fetch_all(&mut *transaction)
     .await?;
@@ -72,10 +73,12 @@ pub async fn replay_session_catalog(
                 explicit_title: explicit_title.as_deref(),
             },
             revision,
+            false,
         )
         .await?;
     }
 
+    refresh_catalog_identity(&mut transaction).await?;
     let sessions = load_ordered_sessions(&mut transaction).await?;
     transaction.commit().await?;
     Ok(sessions)
@@ -85,7 +88,14 @@ async fn apply_projection_values(
     connection: &mut SqliteConnection,
     input: ProjectionInput<'_>,
     revision: u64,
+    refresh_identity: bool,
 ) -> Result<(), sqlx::Error> {
+    let had_session: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM session_catalog WHERE source_session_id = ?)",
+    )
+    .bind(input.source_session_id)
+    .fetch_one(&mut *connection)
+    .await?;
     let revision = to_storage_u64(revision)?;
     let short_id = input.source_session_id.short_id();
     let display_title = input
@@ -94,7 +104,7 @@ async fn apply_projection_values(
         .unwrap_or_else(|| format_fallback_title(input.occurred_at_ms, &input.source_session_id));
 
     sqlx::query(
-        "INSERT INTO session_catalog (record_id, source_session_id, source_revision, short_id, explicit_title, display_title, created_at_ms, updated_at_ms, archived, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_revision = excluded.source_revision, explicit_title = excluded.explicit_title, display_title = excluded.display_title, created_at_ms = MIN(session_catalog.created_at_ms, excluded.created_at_ms), updated_at_ms = MAX(session_catalog.updated_at_ms, excluded.updated_at_ms), archived = MAX(session_catalog.archived, excluded.archived), revision = excluded.revision WHERE excluded.source_revision >= session_catalog.source_revision",
+        "INSERT INTO session_catalog (record_id, source_session_id, source_revision, short_id, explicit_title, display_title, created_at_ms, updated_at_ms, archived, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_session_id) DO UPDATE SET source_revision = excluded.source_revision, explicit_title = excluded.explicit_title, display_title = excluded.display_title, created_at_ms = MIN(session_catalog.created_at_ms, excluded.created_at_ms), updated_at_ms = MAX(session_catalog.updated_at_ms, excluded.updated_at_ms), archived = MAX(session_catalog.archived, excluded.archived), revision = excluded.revision WHERE CAST(substr(excluded.source_revision, 4) AS INTEGER) >= CAST(substr(session_catalog.source_revision, 4) AS INTEGER)",
     )
     .bind(input.record_id.0.to_string())
     .bind(input.source_session_id)
@@ -109,7 +119,9 @@ async fn apply_projection_values(
     .execute(&mut *connection)
     .await?;
 
-    refresh_catalog_identity(connection).await?;
+    if refresh_identity && !had_session {
+        refresh_catalog_identity(connection).await?;
+    }
     Ok(())
 }
 

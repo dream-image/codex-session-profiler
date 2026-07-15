@@ -325,6 +325,49 @@ impl SourceHealthUpdate {
             successful: true,
         }
     }
+
+    pub fn for_reconcile(
+        source_session_id: SourceSessionId,
+        status: HealthStatus,
+        observed_at_ms: i64,
+    ) -> Self {
+        Self {
+            source_session_id,
+            status,
+            enabled: true,
+            readable: true,
+            lag: Lag::Reliable { lag_ms: 0 },
+            warning_deltas: WarningCounts::default(),
+            partial_reason: None,
+            observation_state: ObservationState::Reconcile,
+            event_at_ms: None,
+            observed_at_ms,
+            committed_at_ms: observed_at_ms,
+            successful: true,
+        }
+    }
+
+    pub fn for_missing(source_session_id: SourceSessionId, observed_at_ms: i64) -> Self {
+        Self {
+            source_session_id,
+            status: HealthStatus::Offline,
+            enabled: true,
+            readable: false,
+            lag: Lag::Unknown {
+                reason: Some(LagUnknownReason::SourceMissing),
+            },
+            warning_deltas: WarningCounts {
+                source_missing: 1,
+                ..WarningCounts::default()
+            },
+            partial_reason: Some(WarningKind::SourceMissing),
+            observation_state: ObservationState::Missing,
+            event_at_ms: None,
+            observed_at_ms,
+            committed_at_ms: observed_at_ms,
+            successful: false,
+        }
+    }
 }
 
 pub fn status_for_event(event_kind: EventKind) -> HealthStatus {

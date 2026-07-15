@@ -192,16 +192,17 @@ impl CatalogQuery {
     }
 
     pub async fn analysis_for_record(&self, record_id: RecordId) -> StoreReply<AnalysisSnapshot> {
+        let mut transaction = self.pool.begin().await.map_err(store_database_error)?;
         let revision: i64 =
             sqlx::query_scalar("SELECT revision FROM app_state WHERE singleton_id = 1")
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *transaction)
                 .await
                 .map_err(store_database_error)?;
         let rollout_rows = sqlx::query(
-            "SELECT event_kind, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, occurred_at_ms FROM normalized_events WHERE record_id = ? ORDER BY occurred_at_ms ASC, source_revision ASC",
+            "SELECT event_kind, lifecycle_kind, lifecycle_id, turn_id, item_id, item_kind, occurred_at_ms FROM normalized_events WHERE record_id = ? ORDER BY occurred_at_ms ASC, CAST(substr(source_revision, 4) AS INTEGER) ASC",
         )
         .bind(record_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(store_database_error)?;
         let rollout_facts = rollout_rows
@@ -226,7 +227,7 @@ impl CatalogQuery {
             "SELECT event_name, tool_kind, duration_ms, occurred_at_ms FROM otlp_evidence WHERE record_id = ? ORDER BY occurred_at_ms ASC, fingerprint ASC",
         )
         .bind(record_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(store_database_error)?;
         let otlp_facts = otlp_rows
@@ -248,6 +249,7 @@ impl CatalogQuery {
             .collect::<StoreReply<Vec<_>>>()?;
         let mut analysis = build_analysis(&rollout_facts, &otlp_facts);
         analysis.revision = from_storage_u64(revision)?;
+        transaction.commit().await.map_err(store_database_error)?;
         Ok(analysis)
     }
 }
@@ -344,9 +346,11 @@ pub(crate) fn decode_source_health_row(row: &SqliteRow) -> StoreReply<SourceHeal
 
 fn aggregate_source_health<'a>(healths: impl Iterator<Item = &'a SourceHealth>) -> SourceHealth {
     let mut aggregate: Option<SourceHealth> = None;
+    let mut lag_source: Option<&SourceHealth> = None;
     for health in healths {
         let Some(current) = aggregate.as_mut() else {
             aggregate = Some(health.clone());
+            lag_source = Some(health);
             continue;
         };
         current.status = aggregate_health_status(current.status, health.status);
@@ -361,13 +365,23 @@ fn aggregate_source_health<'a>(healths: impl Iterator<Item = &'a SourceHealth>) 
             max_optional(current.last_observed_at_ms, health.last_observed_at_ms);
         current.last_committed_at_ms =
             max_optional(current.last_committed_at_ms, health.last_committed_at_ms);
-        if health.observation_sequence >= current.observation_sequence {
+        if lag_source.is_none_or(|source| observation_key(health) >= observation_key(source)) {
             current.lag = health.lag;
             current.observation_state = health.observation_state;
             current.observation_sequence = health.observation_sequence;
+            lag_source = Some(health);
         }
     }
     aggregate.unwrap_or_else(SourceHealth::disabled)
+}
+
+fn observation_key(health: &SourceHealth) -> (Option<i64>, Option<i64>, Option<i64>, u64) {
+    (
+        health.last_event_at_ms,
+        health.last_observed_at_ms,
+        health.last_committed_at_ms,
+        health.observation_sequence,
+    )
 }
 
 fn aggregate_health_status(left: HealthStatus, right: HealthStatus) -> HealthStatus {

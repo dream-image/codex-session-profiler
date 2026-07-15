@@ -3,23 +3,12 @@ use uuid::Uuid;
 
 use crate::domain::normalized_event::SourceSessionId;
 use crate::domain::source_health::SourceHealth;
-use crate::privacy::SafeTitle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RecordId(pub Uuid);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct IgnoredId(pub Uuid);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionCandidate {
-    pub source_session_id: SourceSessionId,
-    pub source_revision: u64,
-    pub created_at_ms: i64,
-    pub updated_at_ms: i64,
-    pub archived: bool,
-    pub explicit_title: Option<SafeTitle>,
-}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct SessionRecord {
