@@ -38,8 +38,9 @@ pub struct OtlpCommitSummary {
     pub revision: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtlpStatusSnapshot {
+    pub endpoint: String,
     pub enabled: bool,
     pub status: OtlpStatus,
     pub received_batches: u64,
@@ -73,6 +74,7 @@ impl OtlpStatus {
 
 #[derive(Clone)]
 pub struct OtlpState {
+    endpoint: Arc<str>,
     enabled: Arc<AtomicBool>,
     received_batches: Arc<AtomicU64>,
     received_records: Arc<AtomicU64>,
@@ -87,6 +89,7 @@ pub struct OtlpState {
 impl OtlpState {
     pub fn new(enabled: bool) -> Self {
         Self {
+            endpoint: Arc::from(""),
             enabled: Arc::new(AtomicBool::new(enabled)),
             received_batches: Arc::new(AtomicU64::new(0)),
             received_records: Arc::new(AtomicU64::new(0)),
@@ -97,6 +100,11 @@ impl OtlpState {
             last_received_at_ms: Arc::new(AtomicI64::new(0)),
             last_lag_ms: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub fn with_endpoint(mut self, endpoint: impl Into<Arc<str>>) -> Self {
+        self.endpoint = endpoint.into();
+        self
     }
 
     pub fn enabled(&self) -> bool {
@@ -149,6 +157,7 @@ impl OtlpState {
             OtlpStatus::Idle
         };
         OtlpStatusSnapshot {
+            endpoint: self.endpoint.to_string(),
             enabled,
             status,
             received_batches: self.received_batches.load(Ordering::Relaxed),
@@ -225,8 +234,7 @@ fn normalize_record(resource_attributes: &[KeyValue], record: LogRecord) -> Opti
         .filter(|value| is_allowed_event_name(value))
     }?;
     let occurred_at_ms = nanos_to_ms(record.time_unix_nano)
-        .or_else(|| nanos_to_ms(record.observed_time_unix_nano))
-        .unwrap_or_else(|| Utc::now().timestamp_millis());
+        .or_else(|| nanos_to_ms(record.observed_time_unix_nano))?;
     let observed_at_ms = nanos_to_ms(record.observed_time_unix_nano)
         .or_else(|| nanos_to_ms(record.time_unix_nano))
         .unwrap_or(occurred_at_ms);

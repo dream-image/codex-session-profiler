@@ -139,6 +139,7 @@ async fn start_app_with(
     let local_addr = listener
         .local_addr()
         .context("unable to read listener address")?;
+    let otlp_endpoint = format!("http://{local_addr}/v1/logs");
     let security = ProcessSecurityState::new();
     let api_security = ApiSecurityState::new(local_addr.to_string(), &security);
     let state = ApiState::new(
@@ -148,7 +149,7 @@ async fn start_app_with(
         config.codex_home.to_string_lossy().into_owned(),
         security,
     )
-    .with_otlp_state(crate::otlp::OtlpState::new(config.otlp_enabled));
+    .with_otlp_state(crate::otlp::OtlpState::new(config.otlp_enabled).with_endpoint(otlp_endpoint));
     let service = apply_api_security(
         api_routes(state.clone())
             .merge(otlp_routes(state))

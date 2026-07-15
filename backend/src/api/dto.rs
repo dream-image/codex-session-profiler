@@ -307,6 +307,7 @@ pub struct IgnoredSessionDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OtlpStatusDto {
+    endpoint: String,
     enabled: bool,
     status: &'static str,
     received_batches: u64,
@@ -322,6 +323,7 @@ pub struct OtlpStatusDto {
 impl From<OtlpStatusSnapshot> for OtlpStatusDto {
     fn from(status: OtlpStatusSnapshot) -> Self {
         Self {
+            endpoint: status.endpoint,
             enabled: status.enabled,
             status: status.status.as_str(),
             received_batches: status.received_batches,
