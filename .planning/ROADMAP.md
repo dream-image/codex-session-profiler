@@ -228,20 +228,20 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. OTLP 精确增强 | 4/4 | Complete | 2026-07-15 |
 | 4. 可信五阶段分析 | 4/4 | Complete | 2026-07-15 |
 | 5. 交互时间线与历史回看 | 3/3 | Complete | 2026-07-15 |
-| 6. OTLP 精确增强闭环 | 2/3 | In Progress|  |
+| 6. OTLP 精确增强闭环 | 3/3 | Complete   | 2026-07-15 |
 
 ### Phase 6: 完成 OTLP 精确增强闭环：配置、认证与真实数据接入
 
 **Goal:** 用户可以把 Codex Desktop 的真实 OTLP exporter 接入本机 profiler，并在明确匹配的 Session 中看到 API 请求和工具调用的精确耗时
 **Requirements**: [SRC-03, SRC-05, PRIV-02, LIVE-01]
 **Depends on:** Phase 5
-**Plans:** 2/3 plans executed
+**Plans:** 3/3 plans complete
 
 Plans:
 
 - [x] 06-01-PLAN.md — loopback OTLP 配置交接与认证边界
 - [x] 06-02-PLAN.md — 真实 Codex 事件投影、匹配与精确阶段
-- [ ] 06-03-PLAN.md — 前端可见闭环与真实接入验收
+- [x] 06-03-PLAN.md — 前端可见闭环与真实接入验收
 
 **Success Criteria** (what must be TRUE):
 
