@@ -411,6 +411,11 @@ fn find_bool(attributes: &[KeyValue], key: &str) -> Option<bool> {
         .and_then(|attribute| attribute.value.as_ref())
         .and_then(|value| match value.value.as_ref()? {
             any_value::Value::BoolValue(value) => Some(*value),
+            any_value::Value::StringValue(value) => match value.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            },
             _ => None,
         })
 }
@@ -418,7 +423,7 @@ fn find_bool(attributes: &[KeyValue], key: &str) -> Option<bool> {
 fn is_allowed_event_name(value: &str) -> bool {
     matches!(
         value,
-        "codex.api_request" | "codex.sse_event" | "codex.tool_result"
+        "codex.api_request" | "codex.websocket_request" | "codex.sse_event" | "codex.tool_result"
     )
 }
 

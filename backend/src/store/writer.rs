@@ -634,7 +634,10 @@ fn valid_otlp_evidence(item: &OtlpEvidence) -> bool {
             || item.call_id.is_some())
         && matches!(
             item.event_name.as_str(),
-            "codex.api_request" | "codex.sse_event" | "codex.tool_result"
+            "codex.api_request"
+                | "codex.websocket_request"
+                | "codex.sse_event"
+                | "codex.tool_result"
         )
 }
 
