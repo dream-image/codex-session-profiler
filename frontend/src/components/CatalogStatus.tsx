@@ -41,7 +41,7 @@ function readableLabel(value: boolean): string {
 
 const otlpLabels: Record<OtlpStatus['status'], string> = {
   disabled: '未启用',
-  ready: '已启用，等待数据',
+  ready: '接收器已启用，等待 Codex 数据',
   active: '正在接收',
   idle: '已启用，暂时空闲',
 }
@@ -54,6 +54,11 @@ export function CatalogStatus({
   onToggleOtlp = async () => {},
 }: CatalogStatusProps) {
   const { scan } = snapshot
+  const otlpConfig = otlpStatus === null ? '' : [
+    '[otel]',
+    'log_user_prompt = false',
+    `exporter = { otlp-http = { endpoint = "${otlpStatus.endpoint}", protocol = "binary" } }`,
+  ].join('\n')
 
   return (
     <section className="catalog-status" aria-live="polite">
@@ -131,7 +136,10 @@ export function CatalogStatus({
           ) : null}
         </div>
         <div className="otlp-health-body">
-          <p>仅接收本机 loopback 的白名单耗时元数据。</p>
+          <div>
+            <p>仅接收本机 loopback 的白名单耗时元数据。</p>
+            {otlpStatus !== null ? <code>{otlpStatus.endpoint}</code> : null}
+          </div>
           <button
             type="button"
             disabled={otlpStatus === null || otlpPending}
@@ -140,6 +148,18 @@ export function CatalogStatus({
             {otlpStatus?.enabled ? '关闭 OTLP' : '启用 OTLP'}
           </button>
         </div>
+        {otlpStatus?.enabled ? (
+          <div className="otlp-config">
+            <p>把以下内容写入用户级 ~/.codex/config.toml，然后重启 Codex Desktop。</p>
+            <pre>{otlpConfig}</pre>
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(otlpConfig)}
+            >
+              复制配置
+            </button>
+          </div>
+        ) : null}
         {otlpStatus !== null && otlpStatus.receivedRecords > 0 ? (
           <dl className="otlp-health-metrics">
             <div><dt>批次</dt><dd>{otlpStatus.receivedBatches}</dd></div>

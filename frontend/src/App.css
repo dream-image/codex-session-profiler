@@ -288,6 +288,14 @@
   font-size: 0.82rem;
 }
 
+.otlp-health-body code {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink-strong);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
 .otlp-health-body button {
   flex: 0 0 auto;
   padding: 7px 10px;
@@ -301,6 +309,39 @@
 .otlp-health-body button:disabled {
   cursor: wait;
   opacity: 0.6;
+}
+
+.otlp-config {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.otlp-config p {
+  margin: 0 0 8px;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+}
+
+.otlp-config pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  border-radius: 10px;
+  color: var(--ink-strong);
+  background: #f7f8fb;
+  font-size: 0.76rem;
+  white-space: pre-wrap;
+}
+
+.otlp-config button {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink-strong);
+  background: var(--surface);
+  cursor: pointer;
 }
 
 .otlp-health-metrics {
