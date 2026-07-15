@@ -147,8 +147,21 @@ const analysis = {
     { stage: 'api_request', startAt: 1720958400100, endAt: 1720958400700, durationMs: 600, evidence: 'exact', source: 'otlp' },
     { stage: 'tool_call', startAt: 1720958400700, endAt: 1720958401000, durationMs: 300, evidence: 'exact', source: 'otlp' },
     { stage: 'waiting', startAt: 1720958401000, endAt: 1720958401100, durationMs: 100, evidence: 'unknown', source: 'analysis' },
-    { stage: 'output', startAt: 1720958401100, endAt: 1720958401200, durationMs: 100, evidence: 'exact', source: 'otlp' },
+    { stage: 'output', startAt: 1720958401100, endAt: 1720958401200, durationMs: 100, evidence: 'derived', source: 'rollout' },
   ],
+}
+const otlpStatus = {
+  endpoint: 'http://127.0.0.1:4767/v1/logs',
+  enabled: true,
+  status: 'active',
+  receivedBatches: 2,
+  receivedRecords: 3,
+  matchedRecords: 2,
+  unmatchedRecords: 1,
+  ambiguousRecords: 0,
+  rejectedBatches: 1,
+  lastReceivedAt: 1720958400200,
+  lastLagMs: 12,
 }
 
 class CdpSocket {
@@ -382,7 +395,7 @@ const main = async () => {
     await page.send('Page.enable')
     await page.send('Runtime.enable')
     await page.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `window.__smokeQueue = ${initialQueue}; window.__smokeFailNext = false; const __smokeFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { if (String(input).includes('/api/v1/sessions/') && String(input).includes('/analysis')) return new Response(${JSON.stringify(JSON.stringify(analysis))}, { status: 200, headers: { 'Content-Type': 'application/json' } }); if (!String(input).includes('/api/v1/catalog')) return __smokeFetch(input, init); if (window.__smokeFailNext) { window.__smokeFailNext = false; throw new Error('fixture_failure'); } const next = window.__smokeQueue.shift(); if (!next) throw new Error('fixture_exhausted'); return new Response(JSON.stringify(next), { status: 200, headers: { 'Content-Type': 'application/json' } }); };`,
+      source: `window.__smokeQueue = ${initialQueue}; window.__smokeFailNext = false; const __smokeFetch = window.fetch.bind(window); window.fetch = async (input, init = {}) => { if (String(input).includes('/api/v1/otlp')) return new Response(${JSON.stringify(JSON.stringify(otlpStatus))}, { status: 200, headers: { 'Content-Type': 'application/json' } }); if (String(input).includes('/api/v1/sessions/') && String(input).includes('/analysis')) return new Response(${JSON.stringify(JSON.stringify(analysis))}, { status: 200, headers: { 'Content-Type': 'application/json' } }); if (!String(input).includes('/api/v1/catalog')) return __smokeFetch(input, init); if (window.__smokeFailNext) { window.__smokeFailNext = false; throw new Error('fixture_failure'); } const next = window.__smokeQueue.shift(); if (!next) throw new Error('fixture_exhausted'); return new Response(JSON.stringify(next), { status: 200, headers: { 'Content-Type': 'application/json' } }); };`,
     })
     await page.send('Page.navigate', { url: `${baseUrl}/` })
     await waitFor(page, `document.querySelector('.catalog-panel') !== null`)
@@ -391,6 +404,10 @@ const main = async () => {
     await evaluate(page, `document.querySelector('[data-record-id="record-two"] .session-select-button').click()`)
     await waitFor(page, `document.querySelector('[data-record-id="record-two"].is-selected .selected-label')?.textContent === '当前 Session'`)
     await waitFor(page, `document.querySelector('.analysis-timeline') !== null`)
+    await waitFor(page, `document.querySelector('.analysis-evidence-summary')?.textContent?.includes('OTLP 精确片段 2')`)
+    await waitFor(page, `document.querySelector('.otlp-health')?.textContent?.includes('已匹配2')`)
+    await waitFor(page, `document.querySelector('.otlp-health')?.textContent?.includes('拒绝批次1')`)
+    await waitFor(page, `document.querySelector('.otlp-config')?.textContent?.includes('http://127.0.0.1:4767/v1/logs')`)
     await evaluate(page, `document.querySelector('.timeline-controls button:nth-child(2)').click()`)
     await evaluate(page, `document.querySelector('.timeline-controls button:nth-child(3)').click()`)
     await evaluate(page, `document.querySelectorAll('.timeline-segment')[1].click()`)
