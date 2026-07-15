@@ -110,13 +110,17 @@ export type OtlpStatus = {
   readonly enabled: boolean
   readonly configured: boolean
   readonly status: 'disabled' | 'ready' | 'active' | 'idle'
+  readonly compatibility: 'waiting' | 'compatible' | 'no_compatible_evidence'
   readonly receivedBatches: number
   readonly receivedRecords: number
+  readonly compatibleRecords: number
+  readonly unsupportedRecords: number
   readonly matchedRecords: number
   readonly unmatchedRecords: number
   readonly ambiguousRecords: number
   readonly rejectedBatches: number
   readonly lastReceivedAt: number | null
+  readonly lastCompatibleAt: number | null
   readonly lastLagMs: number | null
 }
 

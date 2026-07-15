@@ -39,8 +39,8 @@ function readableLabel(value: boolean): string {
   return value ? '是' : '否'
 }
 
-function receivedLabel(timestamp: number | null): string {
-  if (timestamp === null) return '尚未收到数据'
+function receivedLabel(timestamp: number | null | undefined): string {
+  if (timestamp == null) return '尚未收到数据'
   return new Intl.DateTimeFormat('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
@@ -53,6 +53,12 @@ const otlpLabels: Record<OtlpStatus['status'], string> = {
   ready: '接收器已启用，等待 Codex 数据',
   active: '正在接收',
   idle: '已启用，暂时空闲',
+}
+
+const otlpCompatibilityLabels: Record<OtlpStatus['compatibility'], string> = {
+  waiting: '等待兼容证据',
+  compatible: '精确增强已生效',
+  no_compatible_evidence: '已收到 OTLP，暂无兼容精确证据',
 }
 
 export function CatalogStatus({
@@ -94,7 +100,9 @@ export function CatalogStatus({
           <span>数据源与精确增强</span>
           <span className="source-health-summary">
             Rollout {healthLabels[snapshot.rollout.status]}
-            {otlpStatus !== null ? ` / OTLP ${otlpLabels[otlpStatus.status]}` : ''}
+            {otlpStatus !== null
+              ? ` / OTLP ${otlpLabels[otlpStatus.status]} / ${otlpCompatibilityLabels[otlpStatus.compatibility]}`
+              : ''}
           </span>
         </summary>
         <div className="source-grid">
@@ -143,10 +151,16 @@ export function CatalogStatus({
             <div className="rollout-health-heading">
               <p className="status-label">OTLP 精确增强</p>
               {otlpStatus !== null ? (
-                <span className="health-badge">
-                  <span className="health-dot" aria-hidden="true" />
-                  {otlpLabels[otlpStatus.status]}
-                </span>
+                <>
+                  <span className="health-badge">
+                    <span className="health-dot" aria-hidden="true" />
+                    {otlpLabels[otlpStatus.status]}
+                  </span>
+                  <span className="health-badge">
+                    <span className="health-dot" aria-hidden="true" />
+                    {otlpCompatibilityLabels[otlpStatus.compatibility]}
+                  </span>
+                </>
               ) : null}
             </div>
             <div className="otlp-health-body">
@@ -174,7 +188,9 @@ export function CatalogStatus({
             {otlpStatus !== null ? (
               <dl className="otlp-health-metrics">
                 <div><dt>批次</dt><dd>{otlpStatus.receivedBatches}</dd></div>
-                <div><dt>记录</dt><dd>{otlpStatus.receivedRecords}</dd></div>
+                <div><dt>总记录</dt><dd>{otlpStatus.receivedRecords}</dd></div>
+                <div><dt>兼容记录</dt><dd>{otlpStatus.compatibleRecords}</dd></div>
+                <div><dt>不支持记录</dt><dd>{otlpStatus.unsupportedRecords}</dd></div>
                 <div><dt>已匹配</dt><dd>{otlpStatus.matchedRecords}</dd></div>
                 <div><dt>未匹配</dt><dd>{otlpStatus.unmatchedRecords + otlpStatus.ambiguousRecords}</dd></div>
                 <div><dt>拒绝批次</dt><dd>{otlpStatus.rejectedBatches}</dd></div>
@@ -186,6 +202,11 @@ export function CatalogStatus({
                 {otlpStatus.lastLagMs !== null
                   ? ` / 最近批次延迟：${otlpStatus.lastLagMs} ms`
                   : ''}
+              </p>
+            ) : null}
+            {otlpStatus !== null ? (
+              <p className="otlp-last-received">
+                最近兼容证据：{receivedLabel(otlpStatus.lastCompatibleAt)}
               </p>
             ) : null}
             {otlpError !== null ? <p className="catalog-error">{otlpError}</p> : null}
