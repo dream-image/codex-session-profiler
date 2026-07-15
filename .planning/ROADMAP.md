@@ -228,7 +228,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. OTLP 精确增强 | 4/4 | Complete | 2026-07-15 |
 | 4. 可信五阶段分析 | 4/4 | Complete | 2026-07-15 |
 | 5. 交互时间线与历史回看 | 3/3 | Complete | 2026-07-15 |
-| 6. OTLP 精确增强闭环 | 3/3 | Complete   | 2026-07-15 |
+| 6. OTLP 精确增强闭环 | 3/3 | Complete    | 2026-07-15 |
 
 ### Phase 6: 完成 OTLP 精确增强闭环：配置、认证与真实数据接入
 
