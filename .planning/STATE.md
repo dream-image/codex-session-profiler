@@ -7,7 +7,7 @@ status: verifying
 stopped_at: Completed 07-02-PLAN.md
 last_updated: "2026-07-15T08:44:19.660Z"
 last_activity: 2026-07-15
-last_activity_desc: Phase 07 complete
+last_activity_desc: 将预览图加入 README
 progress:
   total_phases: 7
   completed_phases: 7
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-07-14)
 Phase: 07
 Plan: Not started
 Status: Phase complete — ready for verification
-Last activity: 2026-07-15 — Phase 07 complete
+Last activity: 2026-07-15 - Completed quick task 260715-nfy: 将预览图加入 README
 
 Progress: [██████████] 100%
 
@@ -151,6 +151,7 @@ None yet.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
+| 260715-nfy | 将预览图加入 README | 2026-07-15 | b3141ff | [260715-nfy-readme](./quick/260715-nfy-readme/) |
 | 260715-kmm | 编写项目介绍和 Markdown 文档 | 2026-07-15 | 5ce384c | [260715-kmm-markdown](./quick/260715-kmm-markdown/) |
 | 260715-ie3 | 参考 Ant Design 主题色提亮时间线与蓝白界面，去除暗沉脏感 | 2026-07-15 | adf8caf | [260715-ie3-ant-design](./quick/260715-ie3-ant-design/) |
 | 260715-h64 | 优化整体数据配色与圈选时间线区域的色调 | 2026-07-15 | b413c69 | [260715-h64-optimize-timeline-cool-blue-data-visuali](./quick/260715-h64-optimize-timeline-cool-blue-data-visuali/) |
