@@ -99,20 +99,27 @@ pub async fn ingest_otlp(
         .and_then(|value| value.split(';').next())
         .map(str::trim)
         .unwrap_or_default();
-    let evidence = match crate::otlp::decode_payload(content_type, &body) {
-        Ok(evidence) => evidence,
+    let batch = match crate::otlp::decode_payload(content_type, &body) {
+        Ok(batch) => batch,
         Err(_) => {
             state.otlp.record_rejection();
             return Err(ApiError::BadRequest);
         }
     };
     let received_at_ms = Utc::now().timestamp_millis();
-    let summary = state
-        .store
-        .ingest_otlp(evidence, received_at_ms)
-        .await
-        .map_err(ApiError::from_store)?;
-    state.otlp.record_ingest(summary, received_at_ms);
+    let (evidence, accounting) = batch.into_parts();
+    let summary = if evidence.is_empty() {
+        Default::default()
+    } else {
+        state
+            .store
+            .ingest_otlp(evidence, received_at_ms)
+            .await
+            .map_err(ApiError::from_store)?
+    };
+    state
+        .otlp
+        .record_ingest(accounting, summary, received_at_ms);
     Ok(StatusCode::OK)
 }
 

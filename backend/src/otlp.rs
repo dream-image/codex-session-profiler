@@ -1,3 +1,4 @@
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -39,6 +40,33 @@ pub struct OtlpCommitSummary {
     pub revision: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OtlpBatchAccounting {
+    total_records: u64,
+    compatible_records: u64,
+    unsupported_records: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DecodedOtlpBatch {
+    evidence: Vec<OtlpEvidence>,
+    accounting: OtlpBatchAccounting,
+}
+
+impl DecodedOtlpBatch {
+    pub fn into_parts(self) -> (Vec<OtlpEvidence>, OtlpBatchAccounting) {
+        (self.evidence, self.accounting)
+    }
+}
+
+impl Deref for DecodedOtlpBatch {
+    type Target = [OtlpEvidence];
+
+    fn deref(&self) -> &Self::Target {
+        &self.evidence
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtlpStatusSnapshot {
     pub endpoint: String,
@@ -47,12 +75,33 @@ pub struct OtlpStatusSnapshot {
     pub status: OtlpStatus,
     pub received_batches: u64,
     pub received_records: u64,
+    pub compatible_records: u64,
+    pub unsupported_records: u64,
     pub matched_records: u64,
     pub unmatched_records: u64,
     pub ambiguous_records: u64,
     pub rejected_batches: u64,
     pub last_received_at_ms: Option<i64>,
+    pub last_compatible_at_ms: Option<i64>,
     pub last_lag_ms: Option<u64>,
+    pub compatibility: OtlpCompatibility,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtlpCompatibility {
+    Waiting,
+    Compatible,
+    NoCompatibleEvidence,
+}
+
+impl OtlpCompatibility {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Compatible => "compatible",
+            Self::NoCompatibleEvidence => "no_compatible_evidence",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,11 +131,14 @@ pub struct OtlpState {
     configured: Arc<AtomicBool>,
     received_batches: Arc<AtomicU64>,
     received_records: Arc<AtomicU64>,
+    compatible_records: Arc<AtomicU64>,
+    unsupported_records: Arc<AtomicU64>,
     matched_records: Arc<AtomicU64>,
     unmatched_records: Arc<AtomicU64>,
     ambiguous_records: Arc<AtomicU64>,
     rejected_batches: Arc<AtomicU64>,
     last_received_at_ms: Arc<AtomicI64>,
+    last_compatible_at_ms: Arc<AtomicI64>,
     last_lag_ms: Arc<AtomicU64>,
 }
 
@@ -99,11 +151,14 @@ impl OtlpState {
             configured: Arc::new(AtomicBool::new(false)),
             received_batches: Arc::new(AtomicU64::new(0)),
             received_records: Arc::new(AtomicU64::new(0)),
+            compatible_records: Arc::new(AtomicU64::new(0)),
+            unsupported_records: Arc::new(AtomicU64::new(0)),
             matched_records: Arc::new(AtomicU64::new(0)),
             unmatched_records: Arc::new(AtomicU64::new(0)),
             ambiguous_records: Arc::new(AtomicU64::new(0)),
             rejected_batches: Arc::new(AtomicU64::new(0)),
             last_received_at_ms: Arc::new(AtomicI64::new(0)),
+            last_compatible_at_ms: Arc::new(AtomicI64::new(0)),
             last_lag_ms: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -140,10 +195,19 @@ impl OtlpState {
         self.rejected_batches.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn record_ingest(&self, summary: OtlpCommitSummary, received_at_ms: i64) {
+    pub fn record_ingest(
+        &self,
+        accounting: OtlpBatchAccounting,
+        summary: OtlpCommitSummary,
+        received_at_ms: i64,
+    ) {
         self.received_batches.fetch_add(1, Ordering::Relaxed);
         self.received_records
-            .fetch_add(summary.accepted_records, Ordering::Relaxed);
+            .fetch_add(accounting.total_records, Ordering::Relaxed);
+        self.compatible_records
+            .fetch_add(accounting.compatible_records, Ordering::Relaxed);
+        self.unsupported_records
+            .fetch_add(accounting.unsupported_records, Ordering::Relaxed);
         self.matched_records
             .fetch_add(summary.matched_records, Ordering::Relaxed);
         self.unmatched_records
@@ -152,9 +216,13 @@ impl OtlpState {
             .fetch_add(summary.ambiguous_records, Ordering::Relaxed);
         self.last_received_at_ms
             .store(received_at_ms, Ordering::Release);
-        if let Some(observed_at_ms) = summary.max_observed_at_ms {
-            let lag_ms = received_at_ms.saturating_sub(observed_at_ms).max(0) as u64;
-            self.last_lag_ms.store(lag_ms, Ordering::Release);
+        if accounting.compatible_records > 0 {
+            self.last_compatible_at_ms
+                .store(received_at_ms, Ordering::Release);
+            if let Some(observed_at_ms) = summary.max_observed_at_ms {
+                let lag_ms = received_at_ms.saturating_sub(observed_at_ms).max(0) as u64;
+                self.last_lag_ms.store(lag_ms, Ordering::Release);
+            }
         }
     }
 
@@ -163,6 +231,19 @@ impl OtlpState {
         let last_received_at_ms = match self.last_received_at_ms.load(Ordering::Acquire) {
             0 => None,
             value => Some(value),
+        };
+        let last_compatible_at_ms = match self.last_compatible_at_ms.load(Ordering::Acquire) {
+            0 => None,
+            value => Some(value),
+        };
+        let received_records = self.received_records.load(Ordering::Relaxed);
+        let compatible_records = self.compatible_records.load(Ordering::Relaxed);
+        let compatibility = if compatible_records > 0 {
+            OtlpCompatibility::Compatible
+        } else if received_records > 0 {
+            OtlpCompatibility::NoCompatibleEvidence
+        } else {
+            OtlpCompatibility::Waiting
         };
         let status = if !enabled {
             OtlpStatus::Disabled
@@ -183,14 +264,18 @@ impl OtlpState {
             configured: self.configured.load(Ordering::Acquire),
             status,
             received_batches: self.received_batches.load(Ordering::Relaxed),
-            received_records: self.received_records.load(Ordering::Relaxed),
+            received_records,
+            compatible_records,
+            unsupported_records: self.unsupported_records.load(Ordering::Relaxed),
             matched_records: self.matched_records.load(Ordering::Relaxed),
             unmatched_records: self.unmatched_records.load(Ordering::Relaxed),
             ambiguous_records: self.ambiguous_records.load(Ordering::Relaxed),
             rejected_batches: self.rejected_batches.load(Ordering::Relaxed),
             last_received_at_ms,
+            last_compatible_at_ms,
             last_lag_ms: (self.last_lag_ms.load(Ordering::Acquire) > 0)
                 .then(|| self.last_lag_ms.load(Ordering::Acquire)),
+            compatibility,
         }
     }
 }
@@ -212,7 +297,7 @@ pub enum OtlpDecodeError {
 pub fn decode_payload(
     content_type: &str,
     payload: &[u8],
-) -> Result<Vec<OtlpEvidence>, OtlpDecodeError> {
+) -> Result<DecodedOtlpBatch, OtlpDecodeError> {
     if payload.len() > MAX_BODY_BYTES {
         return Err(OtlpDecodeError::InvalidPayload);
     }
@@ -226,22 +311,32 @@ pub fn decode_payload(
     Ok(extract_evidence(request.resource_logs))
 }
 
-fn extract_evidence(resources: Vec<ResourceLogs>) -> Vec<OtlpEvidence> {
-    resources
-        .into_iter()
-        .flat_map(|resource| {
-            let resource_attributes = resource
-                .resource
-                .map(|value| value.attributes)
-                .unwrap_or_default();
-            resource.scope_logs.into_iter().flat_map(move |scope| {
-                scope.log_records.into_iter().filter_map({
-                    let resource_attributes = resource_attributes.clone();
-                    move |record| normalize_record(&resource_attributes, record)
-                })
-            })
-        })
-        .collect()
+fn extract_evidence(resources: Vec<ResourceLogs>) -> DecodedOtlpBatch {
+    let mut evidence = Vec::new();
+    let mut total_records = 0_u64;
+    for resource in resources {
+        let resource_attributes = resource
+            .resource
+            .map(|value| value.attributes)
+            .unwrap_or_default();
+        for scope in resource.scope_logs {
+            for record in scope.log_records {
+                total_records += 1;
+                if let Some(item) = normalize_record(&resource_attributes, record) {
+                    evidence.push(item);
+                }
+            }
+        }
+    }
+    let compatible_records = evidence.len() as u64;
+    DecodedOtlpBatch {
+        evidence,
+        accounting: OtlpBatchAccounting {
+            total_records,
+            compatible_records,
+            unsupported_records: total_records - compatible_records,
+        },
+    }
 }
 
 fn normalize_record(resource_attributes: &[KeyValue], record: LogRecord) -> Option<OtlpEvidence> {

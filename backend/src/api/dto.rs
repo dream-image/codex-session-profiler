@@ -313,12 +313,16 @@ pub struct OtlpStatusDto {
     status: &'static str,
     received_batches: u64,
     received_records: u64,
+    compatible_records: u64,
+    unsupported_records: u64,
     matched_records: u64,
     unmatched_records: u64,
     ambiguous_records: u64,
     rejected_batches: u64,
     last_received_at: Option<i64>,
+    last_compatible_at: Option<i64>,
     last_lag_ms: Option<u64>,
+    compatibility: &'static str,
 }
 
 impl From<OtlpStatusSnapshot> for OtlpStatusDto {
@@ -330,12 +334,16 @@ impl From<OtlpStatusSnapshot> for OtlpStatusDto {
             status: status.status.as_str(),
             received_batches: status.received_batches,
             received_records: status.received_records,
+            compatible_records: status.compatible_records,
+            unsupported_records: status.unsupported_records,
             matched_records: status.matched_records,
             unmatched_records: status.unmatched_records,
             ambiguous_records: status.ambiguous_records,
             rejected_batches: status.rejected_batches,
             last_received_at: status.last_received_at_ms,
+            last_compatible_at: status.last_compatible_at_ms,
             last_lag_ms: status.last_lag_ms,
+            compatibility: status.compatibility.as_str(),
         }
     }
 }
