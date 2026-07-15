@@ -8,7 +8,6 @@ import { ClearSessionsDialog } from './components/ClearSessionsDialog'
 import { DeleteSessionDialog } from './components/DeleteSessionDialog'
 import { IgnoredSessionsPanel } from './components/IgnoredSessionsPanel'
 import { SessionList } from './components/SessionList'
-import { SessionAnalysisPanel } from './components/SessionAnalysisPanel'
 import { isTerminalScanState } from './hooks/catalogPolling'
 import { useSessionCatalog } from './hooks/useSessionCatalog'
 import type { AnalysisSnapshot, CatalogSnapshot, OtlpStatus, SessionRecord } from './model/catalog'
@@ -157,19 +156,14 @@ export function CatalogView({
           </p>
         ) : null}
         {hasSessions && snapshot !== null ? (
-        <SessionList
-          sessions={snapshot.sessions}
-          selectedRecordId={selectedRecordId}
-          onSelect={onSelectRecord}
-          onDelete={onRequestDelete}
-        />
-        ) : null}
-        {selectedSession !== null ? (
-          <SessionAnalysisPanel
-            session={selectedSession}
+          <SessionList
+            sessions={snapshot.sessions}
+            selectedRecordId={selectedRecordId}
+            onSelect={onSelectRecord}
+            onDelete={onRequestDelete}
             analysis={analysis}
-            loading={analysisLoading}
-            error={analysisError}
+            analysisLoading={analysisLoading}
+            analysisError={analysisError}
           />
         ) : null}
         {showEmptyState && snapshot !== null ? (

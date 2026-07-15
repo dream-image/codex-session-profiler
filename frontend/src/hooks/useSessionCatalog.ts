@@ -52,7 +52,10 @@ export function useSessionCatalog(client: CatalogClient) {
     const poll = async () => {
       try {
         const next = await client.getOtlp()
-        if (!disposed) setOtlpStatus(next)
+        if (!disposed) {
+          setOtlpStatus(next)
+          setOtlpError(null)
+        }
       } catch {
         if (!disposed) setOtlpError('OTLP 状态读取失败。')
       }
@@ -71,6 +74,7 @@ export function useSessionCatalog(client: CatalogClient) {
   const selectedSession =
     snapshot?.sessions.find(({ recordId }) => recordId === selectedRecordId) ??
     null
+  const catalogRevision = state.snapshot?.revision ?? null
 
   useEffect(() => {
     if (selectedRecordId === null) {
@@ -79,6 +83,7 @@ export function useSessionCatalog(client: CatalogClient) {
       return
     }
     const controller = new AbortController()
+    setAnalysis(null)
     setAnalysisLoading(true)
     setAnalysisError(null)
     void client
@@ -96,7 +101,7 @@ export function useSessionCatalog(client: CatalogClient) {
         if (!controller.signal.aborted) setAnalysisLoading(false)
       })
     return () => controller.abort()
-  }, [client, selectedRecordId, snapshot?.revision])
+  }, [client, selectedRecordId, catalogRevision])
 
   const selectRecord = (recordId: string) => {
     if (snapshot?.sessions.some(({ recordId: current }) => current === recordId)) {
@@ -229,6 +234,7 @@ export function useSessionCatalog(client: CatalogClient) {
     dismissClear: () => {
       setClearConfirmation('')
       setClearError(null)
+      setConflictSnapshot(null)
     },
   }
 }
