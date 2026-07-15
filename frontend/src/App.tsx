@@ -98,21 +98,20 @@ export function CatalogView({
           <span />
           <span />
         </div>
-        <p>Codex Session Profiler</p>
+        <div className="brand-copy">
+          <strong>Codex Session Profiler</strong>
+          <span>Performance workspace</span>
+        </div>
         <span className="local-badge">本地运行</span>
       </header>
 
-      <section className="hero" aria-labelledby="page-title">
-        <div className="hero-copy">
-          <p className="eyebrow">Local performance analysis</p>
-          <h1 id="page-title">看清每一次 Codex Session 的时间花在哪里</h1>
-          <p className="hero-description">
-            在本机查看思考、API 请求、工具调用、等待与输出的阶段耗时。
-          </p>
+      <section className="page-intro" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">Session 性能分析</h1>
+          <p>看清思考、API 请求、工具调用、等待与输出的耗时分布。</p>
         </div>
 
-        <aside className="privacy-card">
-          <span className="privacy-icon" aria-hidden="true" />
+        <aside className="privacy-note">
           <div>
             <strong>数据保留在本机</strong>
             <p>默认不存储提示词与工具输出正文。</p>
@@ -123,22 +122,30 @@ export function CatalogView({
       <section className="catalog-panel" aria-labelledby="catalog-title">
         <div className="catalog-heading">
           <div>
-            <p className="eyebrow">Committed catalog</p>
             <h2 id="catalog-title">Session 目录</h2>
+            <p>{snapshot?.sessions.length ?? 0} 个已提交记录</p>
           </div>
           <div className="catalog-actions">
             {loading ? <span className="loading-badge">正在加载</span> : null}
             <button
               type="button"
+              className="danger-ghost-button"
               disabled={!clearAvailable || clearPending}
               onClick={onOpenClear}
             >
-              清空全部（{snapshot?.sessions.length ?? 0}）
+              清空全部
             </button>
           </div>
         </div>
 
         {error !== null ? <p role="alert" className="catalog-error">{error}</p> : null}
+        {snapshot === null && loading ? (
+          <div className="catalog-skeleton" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+        ) : null}
         {snapshot !== null ? (
           <CatalogStatus
             snapshot={snapshot}

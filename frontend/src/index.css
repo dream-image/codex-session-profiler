@@ -1,23 +1,62 @@
 :root {
+  color-scheme: light dark;
   font-family:
-    Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
-  color: #526071;
-  background:
-    radial-gradient(circle at 12% 6%, rgb(221 231 255 / 85%), transparent 34%),
-    radial-gradient(circle at 92% 88%, rgb(222 246 235 / 70%), transparent 30%),
-    #f7f8fb;
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #273142;
+  background: #f1f3f7;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  --ink-strong: #101828;
-  --ink-muted: #667085;
-  --surface: #ffffff;
-  --line: rgb(16 24 40 / 10%);
-  --accent: #526de5;
-  --success: #3fb47c;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --page: #f1f3f7;
+  --surface: #fbfcfe;
+  --surface-raised: #f7f9fc;
+  --surface-muted: #eef1f6;
+  --surface-hover: #e8ecf3;
+  --surface-glass: rgb(247 249 252 / 88%);
+  --ink-strong: #151c29;
+  --ink: #273142;
+  --ink-muted: #5f6b7c;
+  --ink-subtle: #7d8796;
+  --line: rgb(30 43 64 / 10%);
+  --line-strong: rgb(30 43 64 / 17%);
+  --line-hover: rgb(30 43 64 / 27%);
+  --accent: #4964d8;
+  --accent-strong: #334db7;
+  --accent-soft: rgb(73 100 216 / 9%);
+  --accent-ghost: rgb(73 100 216 / 13%);
+  --accent-line: rgb(73 100 216 / 24%);
+  --success: #288a62;
+  --success-strong: #1b6e4c;
+  --success-soft: rgb(40 138 98 / 9%);
+  --success-line: rgb(40 138 98 / 24%);
+  --warning: #b87916;
+  --warning-strong: #80540d;
+  --warning-soft: rgb(184 121 22 / 10%);
+  --warning-line: rgb(184 121 22 / 25%);
+  --danger: #bd4451;
+  --danger-hover: #a73844;
+  --danger-strong: #94333d;
+  --danger-contrast: #fff7f8;
+  --danger-soft: rgb(189 68 81 / 9%);
+  --danger-line: rgb(189 68 81 / 25%);
+  --stage-thinking: #7662c7;
+  --stage-api: #4964d8;
+  --stage-tool: #b66c35;
+  --stage-wait: #788395;
+  --stage-output: #288a62;
+  --stage-contrast: #f8f9fc;
+  --timeline-separator: rgb(248 249 252 / 48%);
+  --navigator-shade: rgb(238 241 246 / 76%);
+  --focus-ring: rgb(73 100 216 / 30%);
+  --skeleton: #e6eaf0;
+  --skeleton-highlight: #f3f5f8;
+  --backdrop: rgb(20 28 42 / 42%);
+  --shadow-sm: 0 8px 24px rgb(32 44 64 / 7%);
+  --shadow-md: 0 22px 56px rgb(32 44 64 / 9%);
+  --shadow-lg: 0 28px 80px rgb(20 28 42 / 24%);
 }
 
 * {
@@ -27,13 +66,15 @@
 html {
   min-width: 320px;
   min-height: 100%;
-  background: #f7f8fb;
+  background: var(--page);
 }
 
 body {
   min-width: 320px;
-  min-height: 100svh;
+  min-height: 100dvh;
   margin: 0;
+  color: var(--ink);
+  background: var(--page);
 }
 
 button,
@@ -41,4 +82,63 @@ input,
 textarea,
 select {
   font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #c7cfdb;
+    background: #11151c;
+
+    --page: #11151c;
+    --surface: #191f29;
+    --surface-raised: #161c25;
+    --surface-muted: #202733;
+    --surface-hover: #28313f;
+    --surface-glass: rgb(22 28 37 / 88%);
+    --ink-strong: #eef1f6;
+    --ink: #c7cfdb;
+    --ink-muted: #9aa6b7;
+    --ink-subtle: #788496;
+    --line: rgb(226 232 240 / 9%);
+    --line-strong: rgb(226 232 240 / 16%);
+    --line-hover: rgb(226 232 240 / 28%);
+    --accent: #7f94eb;
+    --accent-strong: #a9b7f1;
+    --accent-soft: rgb(127 148 235 / 12%);
+    --accent-ghost: rgb(127 148 235 / 16%);
+    --accent-line: rgb(127 148 235 / 31%);
+    --success: #51ad83;
+    --success-strong: #85cfaa;
+    --success-soft: rgb(81 173 131 / 12%);
+    --success-line: rgb(81 173 131 / 29%);
+    --warning: #d09b4b;
+    --warning-strong: #e3bb79;
+    --warning-soft: rgb(208 155 75 / 12%);
+    --warning-line: rgb(208 155 75 / 29%);
+    --danger: #c4515c;
+    --danger-hover: #d0606b;
+    --danger-strong: #ee929c;
+    --danger-contrast: #fff7f8;
+    --danger-soft: rgb(196 81 92 / 13%);
+    --danger-line: rgb(196 81 92 / 32%);
+    --stage-thinking: #927ddd;
+    --stage-api: #6f86e4;
+    --stage-tool: #d08a56;
+    --stage-wait: #8995a8;
+    --stage-output: #51ad83;
+    --stage-contrast: #f7f9fc;
+    --timeline-separator: rgb(17 21 28 / 44%);
+    --navigator-shade: rgb(17 21 28 / 72%);
+    --focus-ring: rgb(127 148 235 / 38%);
+    --skeleton: #252e3a;
+    --skeleton-highlight: #303a48;
+    --backdrop: rgb(6 8 12 / 62%);
+    --shadow-sm: 0 8px 24px rgb(4 7 12 / 18%);
+    --shadow-md: 0 22px 56px rgb(4 7 12 / 24%);
+    --shadow-lg: 0 28px 80px rgb(4 7 12 / 46%);
+  }
 }

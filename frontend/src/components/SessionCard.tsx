@@ -45,14 +45,25 @@ export function SessionCard({
       className={`session-card${selected ? ' is-selected' : ''}`}
       data-record-id={session.recordId}
     >
-      <div className="session-card-main">
-        <h3>{session.displayTitle}</h3>
-        {selected ? <span className="selected-label">当前 Session</span> : null}
-        <p>短 ID：{session.shortId}</p>
-        <p>创建时间：{formatDateTime(session.createdAt)}</p>
-        <p>最近活动：{formatDateTime(session.updatedAt)}</p>
-        <p>已归档：{session.archived ? '是' : '否'}</p>
-        <div className="session-health" aria-live="polite">
+      <button
+        type="button"
+        className="session-select-button"
+        data-record-id={session.recordId}
+        aria-pressed={selected}
+        onClick={() => onSelect(session.recordId)}
+        onKeyDown={handleKeyDown}
+      >
+        <span className="session-card-title">
+          <span>{session.displayTitle}</span>
+          {selected ? <span className="selected-label">当前 Session</span> : null}
+        </span>
+        <span className="session-card-meta">
+          <span className="session-short-id">{session.shortId}</span>
+          <span>创建 {formatDateTime(session.createdAt)}</span>
+          <span>活动 {formatDateTime(session.updatedAt)}</span>
+          <span>{session.archived ? '已归档' : '未归档'}</span>
+        </span>
+        <span className="session-health" aria-live="polite">
           <span className={`health-badge health-${session.health.status}`}>
             <span className="health-dot" aria-hidden="true" />
             {healthLabels[session.health.status]}
@@ -61,23 +72,16 @@ export function SessionCard({
           {session.health.warningCount > 0 ? (
             <span>告警：{session.health.warningCount}</span>
           ) : null}
-        </div>
-      </div>
-      <div className="session-card-actions">
-        <button
-          type="button"
-          className="session-select-button"
-          data-record-id={session.recordId}
-          aria-pressed={selected}
-          onClick={() => onSelect(session.recordId)}
-          onKeyDown={handleKeyDown}
-        >
-          查看 Session
-        </button>
-        <button type="button" onClick={() => onDelete(session)}>
-          删除记录
-        </button>
-      </div>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="session-delete-button"
+        aria-label={`删除 ${session.displayTitle}`}
+        onClick={() => onDelete(session)}
+      >
+        删除
+      </button>
     </article>
   )
 }

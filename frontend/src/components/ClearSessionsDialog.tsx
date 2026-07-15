@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+
 type ClearSessionsDialogProps = {
   count: number
   confirmation: string
@@ -19,8 +21,22 @@ export function ClearSessionsDialog({
 }: ClearSessionsDialogProps) {
   const confirmed = confirmation === '清空'
 
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !pending) onCancel()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [onCancel, pending])
+
   return (
-    <div role="presentation" className="dialog-backdrop">
+    <div
+      role="presentation"
+      className="dialog-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !pending) onCancel()
+      }}
+    >
       <div role="dialog" aria-modal="true" aria-labelledby="clear-title">
         <h2 id="clear-title">清空全部分析记录</h2>
         <p>将清空当前已提交的 {count} 条 Session 分析记录。</p>
@@ -42,10 +58,10 @@ export function ClearSessionsDialog({
           />
           {error !== null ? <p role="alert" className="dialog-error">{error}</p> : null}
           <div className="dialog-actions">
-            <button type="button" disabled={pending} onClick={onCancel}>
+            <button className="secondary-button" type="button" disabled={pending} onClick={onCancel}>
               取消
             </button>
-            <button type="submit" disabled={pending || !confirmed}>
+            <button className="danger-button" type="submit" disabled={pending || !confirmed}>
               {pending ? '清空中…' : '确认清空'}
             </button>
           </div>

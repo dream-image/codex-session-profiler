@@ -181,12 +181,19 @@ export function SessionAnalysisPanel({
     <section className="analysis-panel" aria-labelledby="analysis-title">
       <div className="analysis-heading">
         <div>
-          <p className="eyebrow">Committed analysis</p>
-          <h2 id="analysis-title">{session.shortId} · 阶段分析</h2>
+          <p className="analysis-session-id">{session.shortId}</p>
+          <h2 id="analysis-title">阶段分析</h2>
         </div>
         {loading ? <span className="loading-badge">正在计算</span> : null}
       </div>
       {error !== null ? <p className="catalog-error">{error}</p> : null}
+      {analysis === null && loading ? (
+        <div className="analysis-skeleton" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : null}
       {analysis !== null ? (
         <>
           <div className="analysis-summary">
@@ -200,7 +207,7 @@ export function SessionAnalysisPanel({
           </div>
           <p className="analysis-meta">
             活动耗时：{formatDuration(analysis.activityDurationMs)}
-            {analysis.bottleneck !== null ? ` · 最慢阶段：${stageLabels[analysis.bottleneck]}` : ''}
+            {analysis.bottleneck !== null ? ` / 最慢阶段：${stageLabels[analysis.bottleneck]}` : ''}
           </p>
           <div className="analysis-evidence-summary">
             <span>OTLP 精确片段 <strong>{exactOtlpSegments.length}</strong></span>
@@ -233,7 +240,7 @@ export function SessionAnalysisPanel({
                       style={{ left: `${left}%`, width: `${width}%` }}
                       key={key}
                       onClick={() => setSelectedSegmentKey(key)}
-                      title={`${stageLabels[segment.stage]} ${formatDuration(segment.durationMs)} · ${evidenceLabels[segment.evidence]} · ${sourceLabels[segment.source] ?? segment.source}`}
+                      title={`${stageLabels[segment.stage]} ${formatDuration(segment.durationMs)} / ${evidenceLabels[segment.evidence]} / ${sourceLabels[segment.source] ?? segment.source}`}
                     >
                       <span>{stageLabels[segment.stage]}</span>
                     </button>
@@ -294,7 +301,7 @@ export function SessionAnalysisPanel({
               </div>
               {selectedSegment !== undefined ? (
                 <p className="timeline-selection">
-                  {stageLabels[selectedSegment.stage]} · {formatTime(selectedSegment.startAt)} – {formatTime(selectedSegment.endAt)} · {formatDuration(selectedSegment.durationMs)} · {evidenceLabels[selectedSegment.evidence]} · {sourceLabels[selectedSegment.source] ?? selectedSegment.source}
+                  {stageLabels[selectedSegment.stage]} / {formatTime(selectedSegment.startAt)} - {formatTime(selectedSegment.endAt)} / {formatDuration(selectedSegment.durationMs)} / {evidenceLabels[selectedSegment.evidence]} / {sourceLabels[selectedSegment.source] ?? selectedSegment.source}
                 </p>
               ) : null}
             </>

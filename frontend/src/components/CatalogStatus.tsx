@@ -65,120 +65,133 @@ export function CatalogStatus({
   const { scan } = snapshot
   return (
     <section className="catalog-status" aria-live="polite">
-      <div>
-        <p className="status-label">CODEX_HOME</p>
-        <p className="catalog-path">{snapshot.resolvedCodexHome}</p>
-      </div>
-      <dl className="catalog-progress">
-        <div>
-          <dt>阶段</dt>
-          <dd>{phaseLabels[scan.state]}</dd>
+      <div className="catalog-overview">
+        <div className="catalog-location">
+          <p className="status-label">CODEX_HOME</p>
+          <p className="catalog-path">{snapshot.resolvedCodexHome}</p>
         </div>
-        <div>
-          <dt>批次</dt>
-          <dd>{scan.generation}</dd>
-        </div>
-        <div>
-          <dt>已检查</dt>
-          <dd>{scan.progress.examined}</dd>
-        </div>
-        <div>
-          <dt>已发现</dt>
-          <dd>{scan.progress.discovered}</dd>
-        </div>
-      </dl>
-      <div className={`rollout-health health-${snapshot.rollout.status}`}>
-        <div className="rollout-health-heading">
-          <p className="status-label">Rollout 来源</p>
-          <span className="health-badge">
-            <span className="health-dot" aria-hidden="true" />
-            {healthLabels[snapshot.rollout.status]}
-          </span>
-        </div>
-        <dl className="rollout-health-metrics">
+        <dl className="catalog-progress">
           <div>
-            <dt>启用</dt>
-            <dd>{readableLabel(snapshot.rollout.enabled)}</dd>
+            <dt>扫描状态</dt>
+            <dd>{phaseLabels[scan.state]}</dd>
           </div>
           <div>
-            <dt>可读</dt>
-            <dd>{readableLabel(snapshot.rollout.readable)}</dd>
+            <dt>批次</dt>
+            <dd>{scan.generation}</dd>
           </div>
           <div>
-            <dt>延迟</dt>
-            <dd>{lagLabel(snapshot.rollout)}</dd>
+            <dt>已检查</dt>
+            <dd>{scan.progress.examined}</dd>
           </div>
           <div>
-            <dt>告警</dt>
-            <dd>{snapshot.rollout.warningCount}</dd>
+            <dt>已发现</dt>
+            <dd>{scan.progress.discovered}</dd>
           </div>
         </dl>
-        {snapshot.rollout.warningCount > 0 || snapshot.rollout.partialReason !== null ? (
-          <div className="rollout-warnings">
-            {snapshot.rollout.warnings
-              .filter(({ count }) => count > 0)
-              .map(({ kind, label, count }) => (
-                <span key={kind}>
-                  {label}{count > 1 ? ` ×${count}` : ''}
-                </span>
-              ))}
-            {snapshot.rollout.partialReason !== null ? (
-              <span>{snapshot.rollout.partialReason.label}</span>
+      </div>
+      <details className="source-details">
+        <summary>
+          <span>数据源与精确增强</span>
+          <span className="source-health-summary">
+            Rollout {healthLabels[snapshot.rollout.status]}
+            {otlpStatus !== null ? ` / OTLP ${otlpLabels[otlpStatus.status]}` : ''}
+          </span>
+        </summary>
+        <div className="source-grid">
+          <div className={`rollout-health health-${snapshot.rollout.status}`}>
+            <div className="rollout-health-heading">
+              <p className="status-label">Rollout 来源</p>
+              <span className="health-badge">
+                <span className="health-dot" aria-hidden="true" />
+                {healthLabels[snapshot.rollout.status]}
+              </span>
+            </div>
+            <dl className="rollout-health-metrics">
+              <div>
+                <dt>启用</dt>
+                <dd>{readableLabel(snapshot.rollout.enabled)}</dd>
+              </div>
+              <div>
+                <dt>可读</dt>
+                <dd>{readableLabel(snapshot.rollout.readable)}</dd>
+              </div>
+              <div>
+                <dt>延迟</dt>
+                <dd>{lagLabel(snapshot.rollout)}</dd>
+              </div>
+              <div>
+                <dt>告警</dt>
+                <dd>{snapshot.rollout.warningCount}</dd>
+              </div>
+            </dl>
+            {snapshot.rollout.warningCount > 0 || snapshot.rollout.partialReason !== null ? (
+              <div className="rollout-warnings">
+                {snapshot.rollout.warnings
+                  .filter(({ count }) => count > 0)
+                  .map(({ kind, label, count }) => (
+                    <span key={kind}>
+                      {label}{count > 1 ? ` ×${count}` : ''}
+                    </span>
+                  ))}
+                {snapshot.rollout.partialReason !== null ? (
+                  <span>{snapshot.rollout.partialReason.label}</span>
+                ) : null}
+              </div>
             ) : null}
           </div>
-        ) : null}
-      </div>
-      <div className="otlp-health">
-        <div className="rollout-health-heading">
-          <p className="status-label">OTLP 精确增强</p>
-          {otlpStatus !== null ? (
-            <span className="health-badge">
-              <span className="health-dot" aria-hidden="true" />
-              {otlpLabels[otlpStatus.status]}
-            </span>
-          ) : null}
-        </div>
-        <div className="otlp-health-body">
-          <div>
-            <p>仅接收本机 loopback 的白名单耗时元数据。</p>
-            {otlpStatus !== null ? <code>{otlpStatus.endpoint}</code> : null}
+          <div className="otlp-health">
+            <div className="rollout-health-heading">
+              <p className="status-label">OTLP 精确增强</p>
+              {otlpStatus !== null ? (
+                <span className="health-badge">
+                  <span className="health-dot" aria-hidden="true" />
+                  {otlpLabels[otlpStatus.status]}
+                </span>
+              ) : null}
+            </div>
+            <div className="otlp-health-body">
+              <div>
+                <p>仅接收本机 loopback 的白名单耗时元数据。</p>
+                {otlpStatus !== null ? <code>{otlpStatus.endpoint}</code> : null}
+              </div>
+              <button
+                type="button"
+                disabled={otlpStatus === null || otlpPending}
+                onClick={() => void onToggleOtlp(!otlpStatus?.enabled)}
+              >
+                {otlpStatus?.enabled ? '关闭 OTLP' : '启用 OTLP'}
+              </button>
+            </div>
+            {otlpStatus?.enabled ? (
+              <div className="otlp-config">
+                <p>
+                  {otlpStatus.configured
+                    ? '已自动写入 ~/.codex/config.toml，重启 Codex Desktop 后生效。'
+                    : '正在写入 ~/.codex/config.toml。'}
+                </p>
+              </div>
+            ) : null}
+            {otlpStatus !== null ? (
+              <dl className="otlp-health-metrics">
+                <div><dt>批次</dt><dd>{otlpStatus.receivedBatches}</dd></div>
+                <div><dt>记录</dt><dd>{otlpStatus.receivedRecords}</dd></div>
+                <div><dt>已匹配</dt><dd>{otlpStatus.matchedRecords}</dd></div>
+                <div><dt>未匹配</dt><dd>{otlpStatus.unmatchedRecords + otlpStatus.ambiguousRecords}</dd></div>
+                <div><dt>拒绝批次</dt><dd>{otlpStatus.rejectedBatches}</dd></div>
+              </dl>
+            ) : null}
+            {otlpStatus !== null ? (
+              <p className="otlp-last-received">
+                最近接收：{receivedLabel(otlpStatus.lastReceivedAt)}
+                {otlpStatus.lastLagMs !== null
+                  ? ` / 最近批次延迟：${otlpStatus.lastLagMs} ms`
+                  : ''}
+              </p>
+            ) : null}
+            {otlpError !== null ? <p className="catalog-error">{otlpError}</p> : null}
           </div>
-          <button
-            type="button"
-            disabled={otlpStatus === null || otlpPending}
-            onClick={() => void onToggleOtlp(!otlpStatus?.enabled)}
-          >
-            {otlpStatus?.enabled ? '关闭 OTLP' : '启用 OTLP'}
-          </button>
         </div>
-        {otlpStatus?.enabled ? (
-          <div className="otlp-config">
-            <p>
-              {otlpStatus.configured
-                ? '已自动写入 ~/.codex/config.toml，重启 Codex Desktop 后生效。'
-                : '正在写入 ~/.codex/config.toml。'}
-            </p>
-          </div>
-        ) : null}
-        {otlpStatus !== null ? (
-          <dl className="otlp-health-metrics">
-            <div><dt>批次</dt><dd>{otlpStatus.receivedBatches}</dd></div>
-            <div><dt>记录</dt><dd>{otlpStatus.receivedRecords}</dd></div>
-            <div><dt>已匹配</dt><dd>{otlpStatus.matchedRecords}</dd></div>
-            <div><dt>未匹配</dt><dd>{otlpStatus.unmatchedRecords + otlpStatus.ambiguousRecords}</dd></div>
-            <div><dt>拒绝批次</dt><dd>{otlpStatus.rejectedBatches}</dd></div>
-          </dl>
-        ) : null}
-        {otlpStatus !== null ? (
-          <p className="otlp-last-received">
-            最近接收：{receivedLabel(otlpStatus.lastReceivedAt)}
-            {otlpStatus.lastLagMs !== null
-              ? ` · 最近批次延迟：${otlpStatus.lastLagMs} ms`
-              : ''}
-          </p>
-        ) : null}
-        {otlpError !== null ? <p className="catalog-error">{otlpError}</p> : null}
-      </div>
+      </details>
     </section>
   )
 }
