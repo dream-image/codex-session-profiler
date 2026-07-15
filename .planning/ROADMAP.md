@@ -219,7 +219,7 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -229,6 +229,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 4. 可信五阶段分析 | 4/4 | Complete | 2026-07-15 |
 | 5. 交互时间线与历史回看 | 3/3 | Complete | 2026-07-15 |
 | 6. OTLP 精确增强闭环 | 3/3 | Complete    | 2026-07-15 |
+| 7. 修复 OTLP 当前协议兼容、精确区间与健康状态 | 0/2 | Planned | - |
 
 ### Phase 6: 完成 OTLP 精确增强闭环：配置、认证与真实数据接入
 
@@ -251,3 +252,26 @@ Plans:
   4. 用户选中 Session 后能在卡片下方看到分析面板，OTLP 到达后无需整页刷新即可看到更新。
 
 **UI hint**: yes
+
+### Phase 7: 修复 OTLP 当前协议兼容、精确区间与健康状态
+
+**Goal:** 当前 Codex Desktop 的 OTLP 数据可以被正确接收、关联和投影，用户能区分“收到批次”与“收到可用于精确分析的兼容证据”
+**Requirements**: [SRC-03, SRC-04, SRC-05, ANLY-02, ANLY-03, ANLY-06, LIVE-04, PRIV-01, PRIV-02]
+**Depends on:** Phase 6
+**Plans:** 2 plans
+
+Plans:
+**Wave 1**
+
+- [ ] 07-01-PLAN.md — 当前事件协议、无损存储迁移与完成点 exact 区间
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 07-02-PLAN.md — 传输/兼容性健康、DTO/UI 与真实 exporter 验收
+
+**Success Criteria** (what must be TRUE):
+
+  1. 当前 Codex 0.144.2 的 `codex.websocket_request` 与 `codex.tool_result` 在身份明确时分别形成 API、工具 exact 证据，旧事件仍保持兼容。
+  2. 所有 duration 事件以 `occurred_at_ms` 为完成点，exact 区间严格投影为 `[occurred_at_ms - duration_ms, occurred_at_ms]`，且墙钟汇总继续互斥。
+  3. `success` 的布尔或严格 `"true"`/`"false"` 字符串都被安全归一化；未知字段和正文仍在入站边界丢弃。
+  4. 合法但无兼容证据的批次只更新传输活跃度，不会误报 OTLP 精确增强已生效；匹配、未匹配和歧义事件继续隔离。
